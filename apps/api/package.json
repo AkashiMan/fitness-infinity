@@ -5,8 +5,8 @@
   "scripts": {
     "start": "tsc -p tsconfig.json && npm run bundle:adapter && concurrently -k -n tsc,api \"tsc -p tsconfig.json --watch --preserveWatchOutput --pretty false\" \"node --watch dist/main.js\"",
     "start:prod": "node dist/main.js",
-    "bundle:adapter": "esbuild pg-adapter-entry.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/generated/pg-adapter.js",
-    "build": "tsc -p tsconfig.json && npm run bundle:adapter",
+    "bundle:adapter": "esbuild pg-adapter-entry.ts --bundle --platform=node --target=node20 --format=cjs --outfile=src/generated/pg-adapter.js && node -e \"const fs=require('fs'); fs.mkdirSync('dist/generated',{recursive:true}); fs.copyFileSync('src/generated/pg-adapter.js','dist/generated/pg-adapter.js');\"",
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs'); fs.mkdirSync('dist/generated',{recursive:true}); fs.copyFileSync('src/generated/pg-adapter.js','dist/generated/pg-adapter.js');\"",
     "test": "vitest run"
   },
   "dependencies": {
