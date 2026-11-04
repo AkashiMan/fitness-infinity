@@ -183,6 +183,14 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--color-na
 }
 .stat-tile-hint { margin-top: 4px; font-size: 12px; color: var(--color-text-muted); }
 
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.filters .field { margin-bottom: 0; }
+
 .section-grid { display: grid; gap: 16px; }
 .section-grid.two { grid-template-columns: 1fr; }
 .section-card, .card, .panel {

@@ -116,6 +116,33 @@ describe("BookingService rules", () => {
     });
   });
 
+  it("lets a trainer cancel only their own session", async () => {
+    prisma.trainer.findUnique.mockResolvedValue({ id: "t1" });
+    prisma.appointment.findUnique.mockResolvedValueOnce({
+      id: "a1",
+      trainerId: "other",
+      memberId: "m1",
+    });
+    await expect(service.cancelByTrainer("profile-1", "a1")).rejects.toThrow(/cannot access|Forbidden/i);
+
+    const startsAt = new Date(Date.now() + 26 * 60 * 60 * 1000);
+    prisma.appointment.findUnique
+      .mockResolvedValueOnce({ id: "a1", trainerId: "t1", memberId: "m1" })
+      .mockResolvedValueOnce({
+        id: "a1",
+        memberId: "m1",
+        status: "approved",
+        startsAt,
+        payment: { id: "p1", status: "verified", amountPhp: 500, refund: null },
+      });
+    prisma.appointment.findUniqueOrThrow.mockResolvedValue({ id: "a1" });
+    await service.cancelByTrainer("profile-1", "a1");
+    expect(prisma.appointment.update).toHaveBeenCalledWith({
+      where: { id: "a1" },
+      data: expect.objectContaining({ status: "cancelled" }),
+    });
+  });
+
   it("blocks trainer approval unless payment is verified", async () => {
     prisma.trainer.findUnique.mockResolvedValue({ id: "t1" });
     prisma.appointment.findUnique.mockResolvedValue({

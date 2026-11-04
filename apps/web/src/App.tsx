@@ -12,7 +12,6 @@ import { AdminMembers } from "./pages/admin/AdminMembers";
 import { AdminTrainers } from "./pages/admin/AdminTrainers";
 import { AdminPayments } from "./pages/admin/AdminPayments";
 import { AdminPackages } from "./pages/admin/AdminPackages";
-import { AdminAppointments } from "./pages/admin/AdminAppointments";
 import { AdminSettings } from "./pages/admin/AdminSettings";
 import { AdminAnnouncements } from "./pages/admin/AdminAnnouncements";
 import { AdminReports } from "./pages/admin/AdminReports";
@@ -107,7 +106,6 @@ export default function App() {
           <Route index element={<AdminHome />} />
           <Route path="members" element={<AdminMembers />} />
           <Route path="trainers" element={<AdminTrainers />} />
-          <Route path="appointments" element={<AdminAppointments />} />
           <Route path="packages" element={<AdminPackages />} />
           <Route path="payments" element={<AdminPayments />} />
           <Route path="settings" element={<AdminSettings />} />

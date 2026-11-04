@@ -18,7 +18,24 @@ export function AdminPayments() {
   useEffect(() => { load().catch((e) => { setErr(e.message); setReady(true); }); }, []);
 
   const waiting = memberships.filter((row) => row.status === "pending");
-  const refunds = payments.filter((row) => row.refund);
+  const refunds = [
+    ...payments.filter((row) => row.refund).map((row) => ({
+      id: row.refund.id,
+      name: row.member.fullName || row.member.email,
+      amountPhp: row.refund.amountPhp,
+      reason: row.refund.reason,
+      status: row.refund.status,
+      createdAt: row.refund.createdAt,
+    })),
+    ...memberships.filter((row) => row.refund).map((row) => ({
+      id: row.refund.id,
+      name: row.member.fullName || row.member.email,
+      amountPhp: row.refund.amountPhp,
+      reason: row.refund.reason,
+      status: row.refund.status,
+      createdAt: row.refund.createdAt,
+    })),
+  ].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 
   return (
     <div className="page-shell">
@@ -70,25 +87,25 @@ export function AdminPayments() {
       </SectionCard>
       <SectionCard title="Refunds">
         {!ready ? <SkeletonList rows={3} /> : refunds.length === 0 ? (
-          <EmptyState title="No refunds" description="Cancelled sessions and no-shows that qualify will queue a refund here." />
+          <EmptyState title="No refunds" description="Refunded packages, cancelled sessions, and no-shows that qualify will queue a refund here." />
         ) : (
           <div className="list-stack">
             {refunds.map((row) => (
-              <div className="list-row" key={row.refund.id}>
+              <div className="list-row" key={row.id}>
                 <div>
-                  <strong>{row.member.fullName || row.member.email}</strong>
-                  <div className="muted">{php(row.refund.amountPhp)} · {row.refund.reason}</div>
+                  <strong>{row.name}</strong>
+                  <div className="muted">{php(row.amountPhp)} · {row.reason}</div>
                 </div>
                 <div className="row">
-                  <StatusChip status={row.refund.status} />
-                  {row.refund.status === "queued" ? (
+                  <StatusChip status={row.status} />
+                  {row.status === "queued" ? (
                     <button className="btn" onClick={() => confirmAction({
                       title: "Mark refund sent",
                       message: "Are you sure you want to mark this refund as sent?",
                       confirmLabel: "Mark sent",
                       tone: "primary",
                       success: "Refund marked sent",
-                      run: async () => { await api(`/admin/refunds/${row.refund.id}/sent`, { method: "POST" }); await load(); },
+                      run: async () => { await api(`/admin/refunds/${row.id}/sent`, { method: "POST" }); await load(); },
                     })}>Mark sent</button>
                   ) : null}
                 </div>

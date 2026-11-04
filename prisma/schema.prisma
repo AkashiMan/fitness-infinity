@@ -46,6 +46,12 @@ enum RefundStatus {
   sent
 }
 
+enum RefundRequestStatus {
+  pending
+  approved
+  denied
+}
+
 enum Meal {
   breakfast
   lunch
@@ -74,6 +80,8 @@ model Profile {
   appointments         Appointment[] @relation("MemberAppointments")
   payments             Payment[]
   announcementsCreated Announcement[]
+  refundRequests       RefundRequest[]
+  refundRequestsReviewed RefundRequest[] @relation("RefundRequestReviewer")
 
   @@map("profiles")
 }
@@ -133,6 +141,9 @@ model Membership {
   reviewedBy       Profile?         @relation("MembershipReviewer", fields: [reviewedById], references: [id])
   createdAt        DateTime         @default(now()) @map("created_at")
   updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  refund         Refund?
+  refundRequests RefundRequest[]
 
   @@index([memberId, status])
   @@map("memberships")
@@ -280,16 +291,41 @@ model Payment {
 }
 
 model Refund {
-  id        String       @id @default(uuid()) @db.Uuid
-  paymentId String       @unique @map("payment_id") @db.Uuid
-  payment   Payment      @relation(fields: [paymentId], references: [id], onDelete: Cascade)
-  amountPhp Decimal      @map("amount_php") @db.Decimal(10, 2)
-  reason    String
-  status    RefundStatus @default(queued)
-  sentAt    DateTime?    @map("sent_at")
-  sentById  String?      @map("sent_by_id") @db.Uuid
-  createdAt DateTime     @default(now()) @map("created_at")
-  updatedAt DateTime     @updatedAt @map("updated_at")
+  id           String           @id @default(uuid()) @db.Uuid
+  paymentId    String?          @unique @map("payment_id") @db.Uuid
+  payment      Payment?         @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  membershipId String?          @unique @map("membership_id") @db.Uuid
+  membership   Membership?      @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  amountPhp    Decimal          @map("amount_php") @db.Decimal(10, 2)
+  reason       String
+  status       RefundStatus     @default(queued)
+  sentAt       DateTime?        @map("sent_at")
+  sentById     String?          @map("sent_by_id") @db.Uuid
+  createdAt    DateTime         @default(now()) @map("created_at")
+  updatedAt    DateTime         @updatedAt @map("updated_at")
 
   @@map("refunds")
+}
+
+model RefundRequest {
+  id             String              @id @default(uuid()) @db.Uuid
+  memberId       String              @map("member_id") @db.Uuid
+  member         Profile             @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  membershipId   String              @map("membership_id") @db.Uuid
+  membership     Membership          @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  amountPhp      Decimal             @map("amount_php") @db.Decimal(10, 2)
+  reason         String
+  accountDetails String              @map("account_details")
+  status         RefundRequestStatus @default(pending)
+  denyNote       String?             @map("deny_note")
+  reviewedAt     DateTime?           @map("reviewed_at")
+  reviewedById   String?             @map("reviewed_by_id") @db.Uuid
+  reviewedBy     Profile?            @relation("RefundRequestReviewer", fields: [reviewedById], references: [id])
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
+
+  @@index([memberId, status])
+  @@index([membershipId])
+  @@index([reviewedById])
+  @@map("refund_requests")
 }

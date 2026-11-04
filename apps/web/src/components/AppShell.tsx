@@ -9,7 +9,7 @@ import { MenuToggleIcon, useConfirm } from "./ui";
 const prefetchPaths = {
   member: ["/member/overview", "/member/plans", "/member/memberships", "/member/appointments", "/member/trainers", "/member/food"],
   trainer: ["/trainer/overview", "/trainer/appointments", "/trainer/weekly-hours", "/trainer/blocks", "/trainer/members"],
-  admin: ["/admin/dashboard", "/admin/members", "/admin/plans", "/admin/trainers", "/admin/appointments", "/admin/memberships", "/admin/payments", "/admin/announcements", "/admin/reports", "/admin/settings"],
+  admin: ["/admin/dashboard", "/admin/members", "/admin/plans", "/admin/trainers", "/admin/memberships", "/admin/payments", "/admin/announcements", "/admin/reports", "/admin/settings"],
 } as const;
 
 const nav = {
@@ -17,7 +17,6 @@ const nav = {
     ["Dashboard", "/admin"],
     ["Members", "/admin/members"],
     ["Trainers", "/admin/trainers"],
-    ["Appointments", "/admin/appointments"],
     ["Packages", "/admin/packages"],
     ["Payments", "/admin/payments"],
     ["Settings", "/admin/settings"],

@@ -40,6 +40,11 @@ class PurchaseDto {
   @IsString() reference!: string;
 }
 
+class RefundRequestDto {
+  @IsString() @MinLength(1) reason!: string;
+  @IsString() @MinLength(1) accountDetails!: string;
+}
+
 @Controller("member")
 @Roles("member", "admin")
 export class MemberController {
@@ -52,7 +57,7 @@ export class MemberController {
   @Get("overview")
   async overview(@CurrentUser() user: AuthUser) {
     const now = new Date();
-    const [memberships, announcements, settings, profile] = await Promise.all([
+    const [memberships, announcements, settings, profile, refundRequest] = await Promise.all([
       this.prisma.membership.findMany({
         where: { memberId: user.id },
         include: { plan: true },
@@ -67,6 +72,11 @@ export class MemberController {
       this.prisma.profile.findUnique({
         where: { id: user.id },
         include: { chosenTrainer: { include: { profile: true } } },
+      }),
+      this.prisma.refundRequest.findFirst({
+        where: { memberId: user.id },
+        orderBy: { createdAt: "desc" },
+        include: { membership: { include: { plan: true } } },
       }),
     ]);
     const bookingGate = membershipStanding(memberships, now);
@@ -85,6 +95,7 @@ export class MemberController {
       qrUrl: this.storage.getPublicUrl(settings.qrStoragePath),
       canBook: bookingGate === "active",
       bookingGate,
+      refundRequest,
       chosenTrainer: chosen
         ? {
             id: chosen.id,
@@ -93,6 +104,36 @@ export class MemberController {
           }
         : null,
     };
+  }
+
+  @Post("refund-requests")
+  @Roles("member")
+  async requestRefund(@CurrentUser() user: AuthUser, @Body() body: RefundRequestDto) {
+    const reason = body.reason.trim();
+    const accountDetails = body.accountDetails.trim();
+    if (!reason || !accountDetails) throw new BadRequestException("Reason and refund account details are required");
+    const now = new Date();
+    const memberships = await this.prisma.membership.findMany({
+      where: { memberId: user.id },
+      include: { plan: true },
+      orderBy: { createdAt: "desc" },
+    });
+    const membership = refundableMembership(memberships, now);
+    if (!membership) throw new BadRequestException("An active or pending package is required to request a refund");
+    const pending = await this.prisma.refundRequest.findFirst({
+      where: { membershipId: membership.id, status: "pending" },
+    });
+    if (pending) throw new BadRequestException("This package already has a refund request waiting for review");
+    return this.prisma.refundRequest.create({
+      data: {
+        memberId: user.id,
+        membershipId: membership.id,
+        amountPhp: membership.plan.pricePhp,
+        reason,
+        accountDetails,
+      },
+      include: { membership: { include: { plan: true } } },
+    });
   }
 
   @Get("memberships")
@@ -262,4 +303,10 @@ export class MemberController {
   cancel(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.booking.cancelByMember(user.id, id);
   }
+}
+
+function refundableMembership<T extends { status: string; startsAt: Date; endsAt: Date }>(rows: T[], now: Date) {
+  return rows.find((row) => row.status === "active" && row.startsAt <= now && row.endsAt >= now)
+    || rows.find((row) => row.status === "pending")
+    || null;
 }
