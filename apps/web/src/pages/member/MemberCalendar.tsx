@@ -1,105 +1,203 @@
 import { useEffect, useMemo, useState } from "react";
-import { addDays, eachDayOfInterval, endOfMonth, endOfWeek, format, startOfMonth, startOfWeek } from "date-fns";
-import { api, php } from "../../lib/api";
-import { fmt, TZ } from "../../lib/time";
-import { formatInTimeZone } from "date-fns-tz";
+import { Link } from "react-router-dom";
+import { api, php, readCache } from "../../lib/api";
+import { fmt, manilaMonthBounds, manilaMonthGrid, shiftMonth } from "../../lib/time";
+import { PageHeader, SectionCard, SkeletonText, useConfirm } from "../../components/ui";
+
+const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export function MemberCalendar() {
-  const [view, setView] = useState<"day" | "week" | "month">("week");
+  const [overview, setOverview] = useState<any>(() => readCache("/member/overview") ?? null);
+  const [trainers, setTrainers] = useState<any[]>(() => readCache<any[]>("/member/trainers") ?? []);
   const [cursor, setCursor] = useState(new Date());
-  const [trainers, setTrainers] = useState<any[]>([]);
-  const [trainerId, setTrainerId] = useState("");
   const [slots, setSlots] = useState<any[]>([]);
+  const [day, setDay] = useState<string | null>(null);
+  const [time, setTime] = useState<string | null>(null);
+  const [purpose, setPurpose] = useState("Training session");
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
-  const [fee, setFee] = useState(500);
+  const [loaded, setLoaded] = useState(false);
+  const confirmAction = useConfirm();
+
+  const month = useMemo(() => manilaMonthBounds(cursor), [cursor]);
+  const gate = overview?.bookingGate as string | undefined;
+  const trainer = overview?.chosenTrainer;
+
+  async function loadOverview() {
+    const next = await api<any>("/member/overview");
+    setOverview(next);
+    return next;
+  }
 
   useEffect(() => {
-    api<any[]>("/member/trainers").then((t) => {
-      setTrainers(t);
-      if (t[0]) setTrainerId(t[0].id);
-    });
-    api<any>("/member/overview").then((o) => setFee(Number(o.sessionFeePhp)));
+    loadOverview().catch((e) => setErr(e.message));
+    api<any[]>("/member/trainers").then(setTrainers).catch(() => undefined);
   }, []);
 
-  const range = useMemo(() => {
-    if (view === "day") return { from: cursor, to: addDays(cursor, 1) };
-    if (view === "week") {
-      const from = startOfWeek(cursor, { weekStartsOn: 1 });
-      return { from, to: addDays(from, 7) };
-    }
-    const from = startOfMonth(cursor);
-    return { from, to: addDays(endOfMonth(cursor), 1) };
-  }, [view, cursor]);
-
   useEffect(() => {
-    if (!trainerId) return;
-    api<any[]>(`/member/slots?trainerId=${trainerId}&from=${range.from.toISOString()}&to=${range.to.toISOString()}`)
-      .then(setSlots)
-      .catch((e) => setErr(e.message));
-  }, [trainerId, range]);
+    if (gate !== "active" || !trainer) return;
+    setLoaded(false);
+    api<any[]>(`/member/slots?from=${month.from.toISOString()}&to=${month.to.toISOString()}`)
+      .then((rows) => {
+        setSlots(rows);
+        setErr("");
+        setLoaded(true);
+      })
+      .catch((e) => {
+        setSlots([]);
+        setErr(e.message);
+        setLoaded(true);
+      });
+  }, [gate, trainer, month.from, month.to]);
 
-  const monthDays = eachDayOfInterval({
-    start: startOfWeek(startOfMonth(cursor), { weekStartsOn: 1 }),
-    end: endOfWeek(endOfMonth(cursor), { weekStartsOn: 1 }),
-  });
+  const openDays = useMemo(() => {
+    const keys = new Set<string>();
+    for (const slot of slots) keys.add(fmt(slot.startsAt, "yyyy-MM-dd"));
+    return keys;
+  }, [slots]);
+
+  const times = slots.filter((slot) => fmt(slot.startsAt, "yyyy-MM-dd") === day);
+
+  function chooseTrainer(trainerId: string, name: string) {
+    confirmAction({
+      title: "Choose trainer",
+      message: `Are you sure you want to train with ${name}?`,
+      confirmLabel: "Choose trainer",
+      tone: "primary",
+      success: "Trainer saved",
+      run: async () => {
+        setErr("");
+        try {
+          await api("/member/trainer", { method: "PATCH", body: JSON.stringify({ trainerId }) });
+          await loadOverview();
+        } catch (e) {
+          const message = e instanceof Error ? e.message : "Could not save your trainer";
+          setErr(message);
+          throw new Error(message);
+        }
+      },
+    });
+  }
+
+  function book() {
+    if (!time) return;
+    confirmAction({
+      title: "Book session",
+      message: "Are you sure you want to book this time?",
+      confirmLabel: "Book",
+      tone: "primary",
+      success: "Session booked",
+      run: async () => {
+        setErr("");
+        setMsg("");
+        try {
+          await api("/member/appointments", {
+            method: "POST",
+            body: JSON.stringify({ startsAt: time, purpose }),
+          });
+          setMsg("Session held for 15 minutes. Open Bookings and send payment proof.");
+          setTime(null);
+          const rows = await api<any[]>(`/member/slots?from=${month.from.toISOString()}&to=${month.to.toISOString()}`);
+          setSlots(rows);
+        } catch (e) {
+          const message = e instanceof Error ? e.message : "Booking failed";
+          setErr(message);
+          throw new Error(message);
+        }
+      },
+    });
+  }
 
   return (
-    <div className="grid">
-      <div className="spread">
-        <h1>Training calendar</h1>
-        <div className="row">
-          <button className="btn secondary" onClick={() => setCursor(addDays(cursor, view === "month" ? -30 : view === "week" ? -7 : -1))}>Prev</button>
-          <button className="btn secondary" onClick={() => setCursor(new Date())}>Today</button>
-          <button className="btn secondary" onClick={() => setCursor(addDays(cursor, view === "month" ? 30 : view === "week" ? 7 : 1))}>Next</button>
-        </div>
-      </div>
-      <p className="muted">Times are Asia/Manila. Session fee {php(fee)}. A slot is held for 15 minutes until you submit a transfer reference.</p>
+    <div className="page-shell">
+      <PageHeader
+        kicker="Schedule"
+        title="Calendar"
+        description={overview ? `Times are Asia/Manila. Session fee ${php(overview.sessionFeePhp)}.` : "Times are Asia/Manila."}
+        actions={
+          gate === "active" && trainer ? (
+            <>
+              <button className="btn secondary" onClick={() => { setCursor(shiftMonth(cursor, -1)); setDay(null); setTime(null); }}>Prev</button>
+              <button className="btn secondary" onClick={() => { setCursor(new Date()); setDay(null); setTime(null); }}>Today</button>
+              <button className="btn secondary" onClick={() => { setCursor(shiftMonth(cursor, 1)); setDay(null); setTime(null); }}>Next</button>
+            </>
+          ) : null
+        }
+      />
       {err ? <div className="flash">{err}</div> : null}
       {msg ? <div className="okmsg">{msg}</div> : null}
-      <div className="row">
-        <select value={trainerId} onChange={(e) => setTrainerId(e.target.value)}>
-          {trainers.map((t) => <option key={t.id} value={t.id}>{t.profile.fullName || t.profile.email}</option>)}
-        </select>
-        {(["day", "week", "month"] as const).map((v) => (
-          <button key={v} className={view === v ? "btn" : "btn secondary"} onClick={() => setView(v)}>{v}</button>
-        ))}
-      </div>
-      {view === "month" ? (
-        <div className="cal">
-          <div className="cal-head">{["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((d) => <div key={d} className="muted">{d}</div>)}</div>
-          <div className="cal-grid">
-            {monthDays.map((d) => {
-              const key = formatInTimeZone(d, TZ, "yyyy-MM-dd");
-              const count = slots.filter((s) => formatInTimeZone(s.startsAt, TZ, "yyyy-MM-dd") === key).length;
-              return (
-                <button key={key} className="day" onClick={() => { setCursor(d); setView("day"); }}>
-                  <div>{format(d, "d")}</div>
-                  <div className="muted">{count} slots</div>
-                </button>
-              );
-            })}
+      {!overview ? (
+        <SectionCard title="Calendar"><SkeletonText lines={6} /></SectionCard>
+      ) : gate !== "active" ? (
+        <SectionCard title={gate === "pending" ? "Waiting for admin review" : "Choose a membership"}>
+          {gate === "pending" ? (
+            <p>Your package payment is waiting for admin review. Booking stays closed until it is approved.</p>
+          ) : (
+            <>
+              <p>An admin must approve your package before booking opens.</p>
+              <Link className="btn" to="/member/packages">Choose a membership</Link>
+            </>
+          )}
+        </SectionCard>
+      ) : !trainer ? (
+        <SectionCard title="Choose your trainer">
+          <p className="muted">You book with one trainer. You can change this later from your profile.</p>
+          <div className="list-stack">
+            {trainers.map((row) => (
+              <button className="list-row" key={row.id} onClick={() => chooseTrainer(row.id, row.profile.fullName || row.profile.email)} style={{ width: "100%", textAlign: "left" }}>
+                <strong>{row.profile.fullName || row.profile.email}</strong>
+                <div className="muted">{row.specialization}</div>
+              </button>
+            ))}
           </div>
-        </div>
+        </SectionCard>
       ) : (
-        <div className="grid">
-          {slots.length === 0 ? <p className="muted">No open slots in this {view}.</p> : slots.map((s) => (
-            <div className="slot" key={s.startsAt}>
-              <div>{fmt(s.startsAt)} – {fmt(s.endsAt, "h:mm a")}</div>
-              <button className="btn" onClick={async () => {
-                setErr(""); setMsg("");
-                try {
-                  await api("/member/appointments", { method: "POST", body: JSON.stringify({ trainerId, startsAt: s.startsAt }) });
-                  setMsg("Reserved for 15 minutes. Open Bookings to submit your transfer reference.");
-                  const next = await api<any[]>(`/member/slots?trainerId=${trainerId}&from=${range.from.toISOString()}&to=${range.to.toISOString()}`);
-                  setSlots(next);
-                } catch (e) {
-                  setErr(e instanceof Error ? e.message : "Booking failed");
-                }
-              }}>Book</button>
+        <>
+          <SectionCard title={month.label}>
+            <p className="muted">{trainer.name} · {openDays.size} open {openDays.size === 1 ? "day" : "days"}</p>
+            {loaded && slots.length === 0 && !err ? <p>Your trainer has not set hours yet.</p> : null}
+            {!loaded ? <SkeletonText lines={6} /> : (
+            <div className="cal">
+              <div className="cal-head">{WEEK.map((name) => <div key={name} className="muted">{name}</div>)}</div>
+              <div className="cal-grid">
+                {manilaMonthGrid(month.y, month.m).map((cell) => cell.day == null ? (
+                  <div key={cell.key} />
+                ) : (
+                  <button
+                    key={cell.key}
+                    className={`day${openDays.has(cell.key) ? " open" : ""}${day === cell.key ? " on" : ""}`}
+                    disabled={!openDays.has(cell.key)}
+                    onClick={() => { setDay(cell.key); setTime(null); }}
+                  >
+                    {cell.day}
+                  </button>
+                ))}
+              </div>
             </div>
-          ))}
-        </div>
+            )}
+          </SectionCard>
+          {day ? (
+            <SectionCard title={fmt(`${day}T00:00:00.000Z`, "MMMM d")}>
+              <div className="time-grid">
+                {times.map((slot) => (
+                  <button
+                    key={slot.startsAt}
+                    className={time === slot.startsAt ? "btn" : "btn secondary"}
+                    onClick={() => setTime(slot.startsAt)}
+                  >
+                    {fmt(slot.startsAt, "h:mm a")}
+                  </button>
+                ))}
+              </div>
+              {time ? (
+                <div style={{ marginTop: 16 }}>
+                  <label className="field"><span>Purpose</span><input value={purpose} onChange={(e) => setPurpose(e.target.value)} /></label>
+                  <button className="btn" onClick={book}>Book this time</button>
+                </div>
+              ) : null}
+            </SectionCard>
+          ) : null}
+        </>
       )}
     </div>
   );

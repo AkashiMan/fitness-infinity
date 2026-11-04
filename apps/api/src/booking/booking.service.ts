@@ -4,11 +4,45 @@ import {
   PaymentStatus,
   Prisma,
 } from "@prisma/client";
-import { PrismaService } from "../prisma";
+import { blockedSlots, PrismaService, weeklyHours as weeklyHourRows } from "../prisma";
 
 const HOLD_MS = 15 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const SESSION_MINUTES = 60;
+const MANILA_MS = 8 * 60 * 60 * 1000;
+
+function manilaWall(date: Date) {
+  const shifted = new Date(date.getTime() + MANILA_MS);
+  const jsDay = shifted.getUTCDay();
+  return {
+    y: shifted.getUTCFullYear(),
+    m: shifted.getUTCMonth(),
+    d: shifted.getUTCDate(),
+    hour: shifted.getUTCHours(),
+    minute: shifted.getUTCMinutes(),
+    weekday: jsDay === 0 ? 7 : jsDay,
+  };
+}
+
+function manilaInstant(y: number, m: number, d: number, hour: number, minute: number) {
+  return new Date(Date.UTC(y, m, d, hour, minute) - MANILA_MS);
+}
+
+function parseHm(value: string) {
+  const [hour, minute] = value.split(":").map(Number);
+  return { hour, minute };
+}
+
+export function membershipStanding(
+  rows: { status: string; startsAt: Date; endsAt: Date }[],
+  at = new Date(),
+) {
+  if (rows.some((row) => row.status === "active" && row.startsAt <= at && row.endsAt >= at)) return "active";
+  if (rows.some((row) => row.status === "pending")) return "pending";
+  if (rows.some((row) => row.status === "expired")) return "expired";
+  if (rows.some((row) => row.status === "cancelled")) return "cancelled";
+  if (rows.some((row) => row.status === "rejected")) return "rejected";
+  return "none";
+}
 const BLOCKING_APPOINTMENT: AppointmentStatus[] = [
   "awaiting_payment",
   "verifying",
@@ -101,6 +135,11 @@ export class BookingService {
     });
     if (overlap) throw new BadRequestException("That time slot is no longer available");
 
+    const blocked = await blockedSlots(this.prisma).findFirst({
+      where: { trainerId, startsAt },
+    });
+    if (blocked) throw new BadRequestException("That time slot is blocked");
+
     const window = await this.prisma.trainerAvailability.findFirst({
       where: {
         trainerId,
@@ -112,8 +151,7 @@ export class BookingService {
   }
 
   async listSlots(trainerId: string, from: Date, to: Date) {
-    await this.expireStaleHolds();
-    const [windows, booked] = await Promise.all([
+    const [windows, booked, blocked] = await Promise.all([
       this.prisma.trainerAvailability.findMany({
         where: { trainerId, startsAt: { lt: to }, endsAt: { gt: from } },
         orderBy: { startsAt: "asc" },
@@ -126,18 +164,26 @@ export class BookingService {
           endsAt: { gt: from },
         },
       }),
+      blockedSlots(this.prisma).findMany({
+        where: { trainerId, startsAt: { gte: from, lt: to } },
+      }),
     ]);
+    const blockedAt = new Set(blocked.map((slot) => slot.startsAt.getTime()));
 
     const slots: { startsAt: string; endsAt: string }[] = [];
     for (const w of windows) {
       let cursor = new Date(Math.max(w.startsAt.getTime(), from.getTime()));
       const end = new Date(Math.min(w.endsAt.getTime(), to.getTime()));
       while (addMinutes(cursor, SESSION_MINUTES) <= end) {
+        if (cursor.getTime() < Date.now()) {
+          cursor = addMinutes(cursor, SESSION_MINUTES);
+          continue;
+        }
         const slotEnd = addMinutes(cursor, SESSION_MINUTES);
         const taken = booked.some(
           (b) => b.startsAt < slotEnd && b.endsAt > cursor,
         );
-        if (!taken) {
+        if (!taken && !blockedAt.has(cursor.getTime())) {
           slots.push({ startsAt: cursor.toISOString(), endsAt: slotEnd.toISOString() });
         }
         cursor = slotEnd;
@@ -146,8 +192,98 @@ export class BookingService {
     return slots;
   }
 
-  async book(memberId: string, trainerId: string, startsAt: Date) {
+  manilaDayRange(date: string) {
+    const [y, m, d] = date.split("-").map(Number);
+    if (!y || !m || !d) throw new BadRequestException("Choose a valid day");
+    return { from: manilaInstant(y, m - 1, d, 0, 0), to: manilaInstant(y, m - 1, d + 1, 0, 0) };
+  }
+
+  async saveWeeklyHours(
+    trainerId: string,
+    shiftStart: string,
+    shiftEnd: string,
+    days: { weekday: number; enabled: boolean; startTime: string; endTime: string }[],
+  ) {
+    for (const day of days) {
+      if (day.weekday < 1 || day.weekday > 7) throw new BadRequestException("Choose a weekday");
+      if (!day.enabled) continue;
+      if (day.startTime >= day.endTime) throw new BadRequestException("End time must be after the start time");
+      if (day.startTime < shiftStart || day.endTime > shiftEnd) {
+        throw new BadRequestException(`Hours must stay inside your shift ${shiftStart}–${shiftEnd}`);
+      }
+    }
+    const now = new Date();
+    await weeklyHourRows(this.prisma).deleteMany({ where: { trainerId } });
+    if (days.length) {
+      await weeklyHourRows(this.prisma).createMany({
+        data: days.map((day) => ({
+          trainerId,
+          weekday: day.weekday,
+          enabled: day.enabled,
+          startTime: day.startTime,
+          endTime: day.endTime,
+        })),
+      });
+    }
+    await this.prisma.trainerAvailability.deleteMany({
+      where: { trainerId, endsAt: { gt: now } },
+    });
+    const windows: { trainerId: string; startsAt: Date; endsAt: Date }[] = [];
+    const today = manilaWall(now);
+    for (let offset = 0; offset < 28; offset += 1) {
+      const wall = manilaWall(manilaInstant(today.y, today.m, today.d + offset, 12, 0));
+      const rule = days.find((day) => day.weekday === wall.weekday && day.enabled);
+      if (!rule) continue;
+      const startHm = parseHm(rule.startTime);
+      const endHm = parseHm(rule.endTime);
+      let startsAt = manilaInstant(wall.y, wall.m, wall.d, startHm.hour, startHm.minute);
+      const endsAt = manilaInstant(wall.y, wall.m, wall.d, endHm.hour, endHm.minute);
+      if (startsAt < now) {
+        const current = manilaWall(now);
+        const nextHour = current.minute === 0 ? current.hour : current.hour + 1;
+        startsAt = manilaInstant(wall.y, wall.m, wall.d, nextHour, 0);
+      }
+      if (startsAt >= endsAt) continue;
+      windows.push({ trainerId, startsAt, endsAt });
+    }
+    if (windows.length) await this.prisma.trainerAvailability.createMany({ data: windows });
+    const slots = await this.listSlots(trainerId, now, new Date(now.getTime() + 28 * 24 * 60 * 60 * 1000));
+    const openDays: string[] = [];
+    for (const slot of slots) {
+      const wall = manilaWall(new Date(slot.startsAt));
+      const key = `${wall.y}-${String(wall.m + 1).padStart(2, "0")}-${String(wall.d).padStart(2, "0")}`;
+      if (!openDays.includes(key)) openDays.push(key);
+    }
+    return { openDays: openDays.slice(0, 6) };
+  }
+
+  async blockDay(trainerId: string, date: string) {
+    const range = this.manilaDayRange(date);
+    const slots = await this.listSlots(trainerId, range.from, range.to);
+    for (const slot of slots) {
+      await blockedSlots(this.prisma).upsert({
+        where: { trainerId_startsAt: { trainerId, startsAt: new Date(slot.startsAt) } },
+        update: {},
+        create: { trainerId, startsAt: new Date(slot.startsAt) },
+      });
+    }
+    return { count: slots.length };
+  }
+
+  async unblockDay(trainerId: string, date: string) {
+    const range = this.manilaDayRange(date);
+    return blockedSlots(this.prisma).deleteMany({
+      where: { trainerId, startsAt: { gte: range.from, lt: range.to } },
+    });
+  }
+
+  async book(memberId: string, _requestedTrainerId: string | undefined, startsAt: Date, purpose?: string) {
     await this.assertCanBook(memberId);
+    const member = await this.prisma.profile.findUniqueOrThrow({ where: { id: memberId } });
+    const trainerId = (member as { chosenTrainerId?: string | null }).chosenTrainerId;
+    if (!trainerId) throw new ForbiddenException("Choose a trainer before booking a session");
+    const trainer = await this.prisma.trainer.findUnique({ where: { id: trainerId } });
+    if (!trainer?.isActive) throw new ForbiddenException("Choose an active trainer before booking a session");
     const endsAt = addMinutes(startsAt, SESSION_MINUTES);
     await this.slotIsFree(trainerId, startsAt, endsAt);
     const settings = await this.prisma.gymSettings.findUniqueOrThrow({
@@ -161,6 +297,8 @@ export class BookingService {
         trainerId,
         startsAt,
         endsAt,
+        purpose: purpose?.trim() || "Training session",
+        memberGoal: (member as { goal?: string }).goal || "Maintenance",
         status: "awaiting_payment",
         holdExpiresAt,
         payment: {
@@ -178,7 +316,7 @@ export class BookingService {
     });
   }
 
-  async submitReference(memberId: string, appointmentId: string, reference: string) {
+  async submitReference(memberId: string, appointmentId: string, reference: string, proofPath?: string | null) {
     await this.expireStaleHolds();
     const appt = await this.prisma.appointment.findUnique({
       where: { id: appointmentId },
@@ -189,6 +327,7 @@ export class BookingService {
       throw new BadRequestException("This booking is not awaiting a payment reference");
     }
     if (!reference.trim()) throw new BadRequestException("Transaction reference is required");
+    if (!proofPath) throw new BadRequestException("Payment proof is required");
 
     return this.prisma.appointment.update({
       where: { id: appointmentId },
@@ -198,9 +337,27 @@ export class BookingService {
           update: {
             status: "verifying",
             reference: reference.trim(),
+            proofStoragePath: proofPath,
           },
         },
       },
+      include: { payment: true, trainer: { include: { profile: true } } },
+    });
+  }
+
+  async reschedule(memberId: string, appointmentId: string, startsAt: Date) {
+    await this.expireStaleHolds();
+    const appt = await this.prisma.appointment.findUnique({ where: { id: appointmentId } });
+    if (!appt || appt.memberId !== memberId) throw new ForbiddenException();
+    if (["completed", "cancelled", "expired", "no_show"].includes(appt.status) || appt.endsAt <= new Date()) {
+      throw new BadRequestException("This session cannot be moved");
+    }
+    if (startsAt <= new Date()) throw new BadRequestException("Choose a future slot");
+    const endsAt = addMinutes(startsAt, SESSION_MINUTES);
+    await this.slotIsFree(appt.trainerId, startsAt, endsAt, appt.id);
+    return this.prisma.appointment.update({
+      where: { id: appointmentId },
+      data: { startsAt, endsAt },
       include: { payment: true, trainer: { include: { profile: true } } },
     });
   }
@@ -239,7 +396,7 @@ export class BookingService {
         data: {
           status: "rejected",
           rejectedAt: new Date(),
-          rejectReason: reason || "Rejected by admin",
+          rejectReason: reason || "Rejected",
         },
       }),
       this.prisma.appointment.update({
@@ -253,7 +410,7 @@ export class BookingService {
           data: {
             paymentId,
             amountPhp: payment.amountPhp,
-            reason: "Admin rejected a verified payment",
+            reason: "Rejected after the session payment was verified",
           },
         }),
       );
@@ -319,6 +476,56 @@ export class BookingService {
     });
   }
 
+  async reviewSessionPayment(trainerProfileId: string, appointmentId: string, approve: boolean, reason?: string) {
+    const trainer = await this.prisma.trainer.findUnique({
+      where: { profileId: trainerProfileId },
+    });
+    if (!trainer) throw new ForbiddenException();
+    const appt = await this.prisma.appointment.findUnique({
+      where: { id: appointmentId },
+      include: { payment: true },
+    });
+    if (!appt || appt.trainerId !== trainer.id || !appt.payment) throw new ForbiddenException();
+    if (appt.status !== "verifying" || appt.payment.status !== "verifying") {
+      throw new BadRequestException("Only a submitted session payment can be reviewed");
+    }
+    if (approve) {
+      return this.prisma.appointment.update({
+        where: { id: appointmentId },
+        data: {
+          status: "approved",
+          holdExpiresAt: null,
+          payment: {
+            update: {
+              status: "verified",
+              verifiedAt: new Date(),
+              verifiedById: trainerProfileId,
+            },
+          },
+        },
+        include: { payment: true, member: true },
+      });
+    }
+    await this.prisma.$transaction([
+      this.prisma.payment.update({
+        where: { id: appt.payment.id },
+        data: {
+          status: "rejected",
+          rejectedAt: new Date(),
+          rejectReason: reason || "Rejected by trainer",
+        },
+      }),
+      this.prisma.appointment.update({
+        where: { id: appointmentId },
+        data: { status: "cancelled", cancelledAt: new Date() },
+      }),
+    ]);
+    return this.prisma.appointment.findUniqueOrThrow({
+      where: { id: appointmentId },
+      include: { payment: true, member: true },
+    });
+  }
+
   async markNoShow(trainerProfileId: string, appointmentId: string, now = new Date()) {
     const trainer = await this.prisma.trainer.findUnique({
       where: { profileId: trainerProfileId },
@@ -332,7 +539,8 @@ export class BookingService {
     if (appt.status !== "approved") throw new BadRequestException("Only an approved session can be marked no-show");
     if (appt.endsAt > now) throw new BadRequestException("A session can be marked no-show only after it has elapsed");
 
-    const amount = Number(appt.payment!.amountPhp) * 0.25;
+    const rules = await this.refundRules();
+    const amount = (Number(appt.payment!.amountPhp) * rules.percent) / 100;
     await this.prisma.$transaction([
       this.prisma.appointment.update({
         where: { id: appointmentId },
@@ -342,7 +550,7 @@ export class BookingService {
         data: {
           paymentId: appt.payment!.id,
           amountPhp: amount,
-          reason: "No-show (25% refund)",
+          reason: `No-show (${rules.percent}% refund)`,
         },
       }),
     ]);
@@ -362,10 +570,11 @@ export class BookingService {
       throw new BadRequestException("This appointment cannot be cancelled");
     }
 
+    const rules = await this.refundRules();
     const refundable =
       appt.payment &&
       ["verified"].includes(appt.payment.status) &&
-      appt.startsAt.getTime() - now.getTime() >= DAY_MS;
+      appt.startsAt.getTime() - now.getTime() >= rules.hours * 60 * 60 * 1000;
 
     await this.prisma.$transaction([
       this.prisma.appointment.update({
@@ -378,7 +587,7 @@ export class BookingService {
               data: {
                 paymentId: appt.payment!.id,
                 amountPhp: appt.payment!.amountPhp,
-                reason: "Cancelled at least 24 hours before the session",
+                reason: `Cancelled at least ${rules.hours} hours before the session`,
               },
             }),
           ]
@@ -388,6 +597,23 @@ export class BookingService {
       where: { id: appointmentId },
       include: { payment: { include: { refund: true } }, trainer: { include: { profile: true } } },
     });
+  }
+
+  async cancelByAdmin(appointmentId: string, now = new Date()) {
+    const appt = await this.prisma.appointment.findUnique({ where: { id: appointmentId } });
+    if (!appt) throw new BadRequestException("Appointment not found");
+    return this.cancelByMember(appt.memberId, appointmentId, now);
+  }
+
+  private async refundRules() {
+    const settings = await this.prisma.gymSettings.findUniqueOrThrow({ where: { id: "default" } }) as {
+      cancellationRefundHours?: number;
+      noShowRefundPercent?: number;
+    };
+    return {
+      hours: settings.cancellationRefundHours ?? 24,
+      percent: settings.noShowRefundPercent ?? 25,
+    };
   }
 
   async markRefundSent(adminId: string, refundId: string) {

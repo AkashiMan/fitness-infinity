@@ -6,12 +6,13 @@ import {
   Patch,
   Post,
   Query,
+  BadRequestException,
   UploadedFile,
   UseInterceptors,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { Role } from "@prisma/client";
-import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Min } from "class-validator";
+import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Max, Min } from "class-validator";
 import { memoryStorage } from "multer";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
@@ -24,6 +25,8 @@ class PlanDto {
   @IsInt() @Min(1) durationDays!: number;
   @IsNumber() @Min(0) pricePhp!: number;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  @IsOptional() @IsString() description?: string;
+  @IsOptional() @IsString() benefits?: string;
 }
 
 class MembershipDto {
@@ -33,6 +36,12 @@ class MembershipDto {
 
 class SettingsDto {
   @IsOptional() @IsNumber() @Min(0) sessionFeePhp?: number;
+  @IsOptional() @IsInt() @Min(0) cancellationRefundHours?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(100) noShowRefundPercent?: number;
+}
+
+class RejectDto {
+  @IsOptional() @IsString() reason?: string;
 }
 
 class AnnouncementDto {
@@ -56,16 +65,38 @@ export class AdminController {
 
   @Get("dashboard")
   async dashboard() {
-    const [members, trainers, verifying, queuedRefunds, upcoming] = await Promise.all([
+    const now = new Date();
+    const [members, trainers, verifying, queuedRefunds, upcoming, pendingPreview, upcomingPreview] = await Promise.all([
       this.prisma.profile.count({ where: { role: "member" } }),
       this.prisma.trainer.count({ where: { isActive: true } }),
-      this.prisma.payment.count({ where: { status: "verifying" } }),
+      this.prisma.membership.count({ where: { status: "pending" } }),
       this.prisma.refund.count({ where: { status: "queued" } }),
       this.prisma.appointment.count({
-        where: { status: { in: ["paid", "approved"] }, startsAt: { gte: new Date() } },
+        where: { status: { in: ["paid", "approved"] }, startsAt: { gte: now } },
+      }),
+      this.prisma.membership.findMany({
+        where: { status: "pending" },
+        orderBy: { createdAt: "desc" },
+        take: 6,
+        include: { plan: true, member: true },
+      }),
+      this.prisma.appointment.findMany({
+        where: { status: "approved", startsAt: { gte: now } },
+        orderBy: { startsAt: "asc" },
+        take: 6,
+        include: { member: true, trainer: { include: { profile: true } } },
       }),
     ]);
-    return { members, trainers, verifying, queuedRefunds, upcoming };
+    return {
+      members,
+      trainers,
+      verifying,
+      queuedRefunds,
+      upcoming,
+      pendingMemberships: verifying,
+      pendingPreview,
+      upcomingPreview,
+    };
   }
 
   @Get("members")
@@ -112,6 +143,23 @@ export class AdminController {
     return this.prisma.membershipPlan.create({
       data: {
         name: body.name,
+        description: body.description?.trim() || "",
+        benefits: splitBenefits(body.benefits),
+        durationDays: body.durationDays,
+        pricePhp: body.pricePhp,
+        isActive: body.isActive ?? true,
+      },
+    });
+  }
+
+  @Patch("plans/:id")
+  patchPlan(@Param("id") id: string, @Body() body: PlanDto) {
+    return this.prisma.membershipPlan.update({
+      where: { id },
+      data: {
+        name: body.name,
+        description: body.description?.trim() || "",
+        benefits: splitBenefits(body.benefits),
         durationDays: body.durationDays,
         pricePhp: body.pricePhp,
         isActive: body.isActive ?? true,
@@ -140,6 +188,81 @@ export class AdminController {
       },
       include: { plan: true, member: true },
     });
+  }
+
+  @Get("memberships")
+  async memberships() {
+    const rows = await this.prisma.membership.findMany({
+      include: { plan: true, member: true },
+      orderBy: { createdAt: "desc" },
+    });
+    return rows.map((row) => ({
+      ...row,
+      proofUrl: this.storage.getPublicUrl(row.proofStoragePath),
+    }));
+  }
+
+  @Post("memberships/:id/verify")
+  async verifyMembership(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    const row = await this.prisma.membership.findUnique({ where: { id }, include: { plan: true } });
+    if (!row || row.status !== "pending") throw new BadRequestException("Only a pending membership payment can be verified");
+    const startsAt = new Date();
+    const endsAt = new Date(startsAt.getTime() + row.plan.durationDays * 24 * 60 * 60 * 1000);
+    await this.prisma.membership.updateMany({
+      where: { memberId: row.memberId, status: "active" },
+      data: { status: "cancelled" },
+    });
+    return this.prisma.membership.update({
+      where: { id },
+      data: { status: "active", startsAt, endsAt, reviewedAt: new Date(), reviewedById: user.id, rejectReason: null },
+      include: { plan: true, member: true },
+    });
+  }
+
+  @Post("memberships/:id/reject")
+  async rejectMembership(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: RejectDto) {
+    const row = await this.prisma.membership.findUnique({ where: { id } });
+    if (!row || row.status !== "pending") throw new BadRequestException("Only a pending membership payment can be rejected");
+    return this.prisma.membership.update({
+      where: { id },
+      data: {
+        status: "rejected",
+        rejectReason: body.reason?.trim() || "Rejected",
+        reviewedAt: new Date(),
+        reviewedById: user.id,
+      },
+      include: { plan: true, member: true },
+    });
+  }
+
+  @Post("memberships/:id/cancel")
+  async cancelMembership(@Param("id") id: string) {
+    const row = await this.prisma.membership.findUnique({ where: { id } });
+    if (!row || !["active", "pending"].includes(row.status)) {
+      throw new BadRequestException("This membership cannot be cancelled");
+    }
+    return this.prisma.membership.update({
+      where: { id },
+      data: { status: "cancelled" },
+      include: { plan: true, member: true },
+    });
+  }
+
+  @Get("appointments")
+  appointments() {
+    return this.prisma.appointment.findMany({
+      include: {
+        member: true,
+        trainer: { include: { profile: true } },
+        payment: { include: { refund: true } },
+      },
+      orderBy: { startsAt: "desc" },
+    });
+  }
+
+  @Post("appointments/:id/cancel")
+  cancelAppointment(@Param("id") id: string) {
+    return this.booking.cancelByAdmin(id);
   }
 
   @Get("payments")
@@ -177,14 +300,23 @@ export class AdminController {
   @Get("settings")
   async settings() {
     const row = await this.prisma.gymSettings.findUniqueOrThrow({ where: { id: "default" } });
-    return { ...row, qrUrl: this.storage.getPublicUrl(row.qrStoragePath) };
+    return {
+      ...row,
+      qrUrl: this.storage.getPublicUrl(row.qrStoragePath),
+      sessionQrUrl: this.storage.getPublicUrl(row.qrStoragePath),
+      membershipQrUrl: this.storage.getPublicUrl(row.membershipQrPath),
+    };
   }
 
   @Patch("settings")
   async patchSettings(@Body() body: SettingsDto) {
     return this.prisma.gymSettings.update({
       where: { id: "default" },
-      data: { sessionFeePhp: body.sessionFeePhp },
+      data: {
+        sessionFeePhp: body.sessionFeePhp,
+        cancellationRefundHours: body.cancellationRefundHours,
+        noShowRefundPercent: body.noShowRefundPercent,
+      },
     });
   }
 
@@ -196,7 +328,18 @@ export class AdminController {
       where: { id: "default" },
       data: { qrStoragePath: uploaded.path },
     });
-    return { ...row, qrUrl: uploaded.publicUrl };
+    return { ...row, qrUrl: uploaded.publicUrl, sessionQrUrl: uploaded.publicUrl };
+  }
+
+  @Post("settings/membership-qr")
+  @UseInterceptors(FileInterceptor("file", { storage: memoryStorage() }))
+  async uploadMembershipQr(@UploadedFile() file: Express.Multer.File) {
+    const uploaded = await this.storage.uploadQr(file);
+    const row = await this.prisma.gymSettings.update({
+      where: { id: "default" },
+      data: { membershipQrPath: uploaded.path },
+    });
+    return { ...row, membershipQrUrl: uploaded.publicUrl };
   }
 
   @Get("announcements")
@@ -218,23 +361,38 @@ export class AdminController {
 
   @Get("reports")
   async reports() {
-    const payments = await this.prisma.payment.findMany({
-      where: { status: "verified" },
-    });
-    const revenue = payments.reduce((sum, p) => sum + Number(p.amountPhp), 0);
-    const refunds = await this.prisma.refund.findMany();
-    const refundTotal = refunds.reduce((sum, r) => sum + Number(r.amountPhp), 0);
-    const byStatus = await this.prisma.appointment.groupBy({
-      by: ["status"],
-      _count: true,
-    });
+    const [verified, queued, sent, totalRefunds, byStatus] = await Promise.all([
+      this.prisma.payment.aggregate({
+        where: { status: "verified" },
+        _count: { _all: true },
+        _sum: { amountPhp: true },
+      }),
+      this.prisma.refund.aggregate({
+        where: { status: "queued" },
+        _sum: { amountPhp: true },
+      }),
+      this.prisma.refund.aggregate({
+        where: { status: "sent" },
+        _sum: { amountPhp: true },
+      }),
+      this.prisma.refund.aggregate({ _sum: { amountPhp: true } }),
+      this.prisma.appointment.groupBy({
+        by: ["status"],
+        _count: true,
+      }),
+    ]);
     return {
-      verifiedPayments: payments.length,
-      revenuePhp: revenue,
-      refundsQueuedPhp: refunds.filter((r) => r.status === "queued").reduce((s, r) => s + Number(r.amountPhp), 0),
-      refundsSentPhp: refunds.filter((r) => r.status === "sent").reduce((s, r) => s + Number(r.amountPhp), 0),
-      refundTotalPhp: refundTotal,
+      verifiedPayments: verified._count._all,
+      revenuePhp: Number(verified._sum.amountPhp || 0),
+      refundsQueuedPhp: Number(queued._sum.amountPhp || 0),
+      refundsSentPhp: Number(sent._sum.amountPhp || 0),
+      refundTotalPhp: Number(totalRefunds._sum.amountPhp || 0),
       appointments: byStatus,
     };
   }
+}
+
+function splitBenefits(value?: string) {
+  if (!value?.trim()) return [];
+  return value.split(/\r?\n|,/).map((item) => item.trim()).filter(Boolean);
 }

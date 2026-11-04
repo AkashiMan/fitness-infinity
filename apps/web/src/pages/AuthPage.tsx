@@ -41,41 +41,47 @@ export function AuthPage({
   }
 
   return (
-    <div className="auth-wrap">
-      <form className="auth-card" onSubmit={submit}>
-        <div className="brand">
-          <div className="brand-mark">FI</div>
-          <div>
-            <strong>Fitness Infinity</strong>
-            <div className="muted">{register ? "Create a member account" : "Shared gym login"}</div>
-          </div>
+    <section className="auth-hero">
+      <div className="auth-hero-inner">
+        <div className="auth-copy animate-fade-up">
+          <p className="page-kicker">Fitness Infinity</p>
+          <h1>{register ? "Create your account" : "Welcome back"}</h1>
+          <p>
+            {register
+              ? "Register as a member. Staff can promote your account to trainer or admin after you sign in."
+              : "One login for members, trainers, and admin. Your role opens the matching workspace."}
+          </p>
         </div>
-        {error ? <div className="flash">{error}</div> : null}
-        {register ? (
-          <label className="field">
-            <span>Full name</span>
-            <input value={fullName} onChange={(e) => setFullName(e.target.value)} required />
-          </label>
-        ) : null}
-        <label className="field">
-          <span>Email</span>
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-        </label>
-        <label className="field">
-          <span>Password</span>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
-        </label>
-        <button className="btn" disabled={busy} style={{ width: "100%" }}>
-          {busy ? "Please wait…" : register ? "Register" : "Sign in"}
-        </button>
-        <p className="muted" style={{ marginTop: 16 }}>
-          {register ? (
-            <>Already have an account? <Link to="/">Sign in</Link></>
-          ) : (
-            <>New member? <Link to="/register">Create an account</Link></>
-          )}
-        </p>
-      </form>
-    </div>
+        <div className="animate-fade-up-delay">
+          <form className="auth-panel" onSubmit={submit}>
+            {error ? <div className="flash">{error}</div> : null}
+            {register ? (
+              <label className="field">
+                <span>Full name</span>
+                <input value={fullName} onChange={(e) => setFullName(e.target.value)} required />
+              </label>
+            ) : null}
+            <label className="field">
+              <span>Email</span>
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+            </label>
+            <label className="field">
+              <span>Password</span>
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
+            </label>
+            <button className="btn" disabled={busy} style={{ width: "100%" }}>
+              {busy ? "Please wait…" : register ? "Register" : "Sign in"}
+            </button>
+          </form>
+          <p className="auth-footer">
+            {register ? (
+              <>Already have an account? <Link to="/">Sign in</Link></>
+            ) : (
+              <>New member? <Link to="/register">Create an account</Link></>
+            )}
+          </p>
+        </div>
+      </div>
+    </section>
   );
 }

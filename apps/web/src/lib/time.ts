@@ -12,3 +12,31 @@ export function startOfDay(d: Date) {
   z.setHours(0, 0, 0, 0);
   return z;
 }
+
+export function manilaMonthBounds(cursor: Date) {
+  const label = formatInTimeZone(cursor, TZ, "MMMM yyyy");
+  const y = Number(formatInTimeZone(cursor, TZ, "yyyy"));
+  const m = Number(formatInTimeZone(cursor, TZ, "M"));
+  const from = new Date(Date.UTC(y, m - 1, 1, 0, 0) - 8 * 60 * 60 * 1000);
+  const to = new Date(Date.UTC(y, m, 1, 0, 0) - 8 * 60 * 60 * 1000);
+  return { label, y, m, from, to };
+}
+
+export function manilaMonthGrid(y: number, m: number) {
+  const first = new Date(Date.UTC(y, m - 1, 1, 0, 0) - 8 * 60 * 60 * 1000);
+  const js = new Date(first.getTime() + 8 * 60 * 60 * 1000).getUTCDay();
+  const weekday = js === 0 ? 7 : js;
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const cells: { key: string; day: number | null }[] = [];
+  for (let i = 1; i < weekday; i += 1) cells.push({ key: `pad-${i}`, day: null });
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    cells.push({ key: `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`, day });
+  }
+  return cells;
+}
+
+export function shiftMonth(cursor: Date, delta: number) {
+  const y = Number(formatInTimeZone(cursor, TZ, "yyyy"));
+  const m = Number(formatInTimeZone(cursor, TZ, "M"));
+  return new Date(Date.UTC(y, m - 1 + delta, 15, 4, 0));
+}

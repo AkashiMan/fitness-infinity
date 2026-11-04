@@ -1,22 +1,35 @@
 import { Injectable } from "@nestjs/common";
-import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { createAdminClient } from "@supabase/server/core";
+import { SupabaseClient } from "@supabase/supabase-js";
 
 @Injectable()
 export class StorageService {
   private client: SupabaseClient | null = null;
+  private clientAttempted = false;
 
   private getClient() {
-    const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!url || !key) return null;
-    if (!this.client) this.client = createClient(url, key);
+    if (this.clientAttempted) return this.client;
+    this.clientAttempted = true;
+    try {
+      this.client = createAdminClient();
+    } catch {
+      this.client = null;
+    }
     return this.client;
   }
 
   async uploadQr(file: Express.Multer.File) {
+    return this.upload(file, "qr");
+  }
+
+  async uploadProof(file: Express.Multer.File) {
+    return this.upload(file, "proof");
+  }
+
+  private async upload(file: Express.Multer.File, folder: string) {
     const client = this.getClient();
     const bucket = process.env.QR_BUCKET || "training-payment-qr";
-    const path = `qr-${Date.now()}-${file.originalname.replace(/\s+/g, "-")}`;
+    const path = `${folder}/${Date.now()}-${file.originalname.replace(/\s+/g, "-")}`;
     if (!client) {
       return { path, publicUrl: null as string | null };
     }

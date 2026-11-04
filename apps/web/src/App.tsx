@@ -1,14 +1,18 @@
 import { useEffect, useState } from "react";
 import { Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import { supabase } from "./lib/supabase";
-import { api } from "./lib/api";
+import { api, ensureSession } from "./lib/api";
 import { applyTheme, defaultTheme, Theme } from "./lib/theme";
+import { applyColorScheme, clearColorScheme } from "./lib/scheme";
 import { AuthPage } from "./pages/AuthPage";
 import { AppShell } from "./components/AppShell";
+import { ConfirmProvider } from "./components/ui";
 import { AdminHome } from "./pages/admin/AdminHome";
 import { AdminMembers } from "./pages/admin/AdminMembers";
 import { AdminTrainers } from "./pages/admin/AdminTrainers";
 import { AdminPayments } from "./pages/admin/AdminPayments";
+import { AdminPackages } from "./pages/admin/AdminPackages";
+import { AdminAppointments } from "./pages/admin/AdminAppointments";
 import { AdminSettings } from "./pages/admin/AdminSettings";
 import { AdminAnnouncements } from "./pages/admin/AdminAnnouncements";
 import { AdminReports } from "./pages/admin/AdminReports";
@@ -17,9 +21,13 @@ import { ProfilePage } from "./pages/ProfilePage";
 import { MemberHome } from "./pages/member/MemberHome";
 import { MemberCalendar } from "./pages/member/MemberCalendar";
 import { MemberBookings } from "./pages/member/MemberBookings";
+import { MemberPackages } from "./pages/member/MemberPackages";
+import { MemberPackagePay } from "./pages/member/MemberPackagePay";
+import { MemberFood } from "./pages/member/MemberFood";
 import { TrainerHome } from "./pages/trainer/TrainerHome";
 import { TrainerAvailability } from "./pages/trainer/TrainerAvailability";
 import { TrainerAppointments } from "./pages/trainer/TrainerAppointments";
+import { TrainerMemberDetail, TrainerMembers } from "./pages/trainer/TrainerMembers";
 
 export type Me = {
   id: string;
@@ -28,6 +36,17 @@ export type Me = {
   fullName: string | null;
   phone: string | null;
   address: string | null;
+  goal: string;
+  darkMode: boolean;
+  chosenTrainerId?: string | null;
+  trainer?: {
+    id: string;
+    bio: string | null;
+    specialization: string;
+    shiftStart: string;
+    shiftEnd: string;
+    qrUrl: string | null;
+  } | null;
 };
 
 export default function App() {
@@ -41,39 +60,55 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const boot = async () => {
-      const { data } = await supabase.auth.getSession();
-      if (!data.session) {
-        setMe(null);
-        return;
-      }
-      try {
-        setMe(await api<Me>("/me"));
-      } catch {
-        setMe(null);
-      }
+    if (me === undefined) return;
+    if (me) applyColorScheme(me.darkMode);
+    else clearColorScheme();
+  }, [me]);
+
+  useEffect(() => {
+    let running: Promise<void> | null = null;
+    const boot = () => {
+      if (running) return running;
+      running = (async () => {
+        const session = await ensureSession();
+        if (!session) {
+          setMe(null);
+          return;
+        }
+        try {
+          setMe(await api<Me>("/me"));
+        } catch {
+          setMe(null);
+        }
+      })().finally(() => {
+        running = null;
+      });
+      return running;
     };
-    boot();
+    void boot();
     const { data: sub } = supabase.auth.onAuthStateChange(() => {
-      boot();
+      void boot();
     });
     return () => sub.subscription.unsubscribe();
   }, []);
 
   if (me === undefined) {
-    return <div className="auth-wrap muted">Loading Fitness Infinity…</div>;
+    return <div className="page-shell" style={{ minHeight: "100vh", placeItems: "center", alignContent: "center", padding: 24 }}>Loading Fitness Infinity…</div>;
   }
 
   return (
+    <ConfirmProvider>
     <Routes>
       <Route path="/" element={me ? <RoleRedirect role={me.role} /> : <AuthPage onAuthed={async () => setMe(await api<Me>("/me"))} />} />
       <Route path="/register" element={me ? <RoleRedirect role={me.role} /> : <AuthPage mode="register" onAuthed={async () => setMe(await api<Me>("/me"))} />} />
 
       <Route element={<Require me={me} role="admin" />}>
-        <Route path="/admin" element={<AppShell me={me!} area="admin" onSignOut={() => { setMe(null); navigate("/"); }} />}>
+        <Route path="/admin" element={<AppShell me={me!} area="admin" onUpdated={setMe} onSignOut={() => { setMe(null); navigate("/"); }} />}>
           <Route index element={<AdminHome />} />
           <Route path="members" element={<AdminMembers />} />
           <Route path="trainers" element={<AdminTrainers />} />
+          <Route path="appointments" element={<AdminAppointments />} />
+          <Route path="packages" element={<AdminPackages />} />
           <Route path="payments" element={<AdminPayments />} />
           <Route path="settings" element={<AdminSettings />} />
           <Route path="announcements" element={<AdminAnnouncements />} />
@@ -84,25 +119,31 @@ export default function App() {
       </Route>
 
       <Route element={<Require me={me} role="member" />}>
-        <Route path="/member" element={<AppShell me={me!} area="member" onSignOut={() => { setMe(null); navigate("/"); }} />}>
+        <Route path="/member" element={<AppShell me={me!} area="member" onUpdated={setMe} onSignOut={() => { setMe(null); navigate("/"); }} />}>
           <Route index element={<MemberHome />} />
+          <Route path="packages" element={<MemberPackages />} />
+          <Route path="packages/:planId/pay" element={<MemberPackagePay />} />
           <Route path="calendar" element={<MemberCalendar />} />
           <Route path="bookings" element={<MemberBookings />} />
+          <Route path="food" element={<MemberFood />} />
           <Route path="profile" element={<ProfilePage me={me!} onUpdated={setMe} />} />
         </Route>
       </Route>
 
       <Route element={<Require me={me} role="trainer" />}>
-        <Route path="/trainer" element={<AppShell me={me!} area="trainer" onSignOut={() => { setMe(null); navigate("/"); }} />}>
+        <Route path="/trainer" element={<AppShell me={me!} area="trainer" onUpdated={setMe} onSignOut={() => { setMe(null); navigate("/"); }} />}>
           <Route index element={<TrainerHome />} />
           <Route path="availability" element={<TrainerAvailability />} />
           <Route path="appointments" element={<TrainerAppointments />} />
+          <Route path="members" element={<TrainerMembers />} />
+          <Route path="members/:id" element={<TrainerMemberDetail />} />
           <Route path="profile" element={<ProfilePage me={me!} onUpdated={setMe} />} />
         </Route>
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </ConfirmProvider>
   );
 }
 
