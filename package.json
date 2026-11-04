@@ -1,0 +1,29 @@
+{
+  "name": "fitness-infinity",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "apps/api"
+  ],
+  "scripts": {
+    "start": "concurrently -n api,web -c cyan,magenta \"npm run start -w @fitness-infinity/api\" \"npm run start -w @fitness-infinity/web\"",
+    "postinstall": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "db:dev": "prisma migrate dev",
+    "db:generate": "prisma generate",
+    "db:status": "prisma migrate status",
+    "db:push": "prisma db push",
+    "test": "npm run test -w @fitness-infinity/api"
+  },
+  "prisma": {
+    "schema": "prisma/schema.prisma"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "prisma": "^6.16.2",
+    "typescript": "^5.9.2"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.16.2"
+  }
+}

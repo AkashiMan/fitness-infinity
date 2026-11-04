@@ -1,0 +1,218 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  admin
+  member
+  trainer
+}
+
+enum MembershipStatus {
+  active
+  expired
+  cancelled
+}
+
+enum AppointmentStatus {
+  awaiting_payment
+  verifying
+  paid
+  approved
+  completed
+  no_show
+  cancelled
+  expired
+}
+
+enum PaymentStatus {
+  awaiting_payment
+  verifying
+  verified
+  rejected
+  expired
+}
+
+enum RefundStatus {
+  queued
+  sent
+}
+
+model Profile {
+  id        String   @id @db.Uuid
+  email     String   @unique
+  role      Role     @default(member)
+  fullName  String?  @map("full_name")
+  phone     String?
+  address   String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  trainer              Trainer?
+  memberships          Membership[]
+  appointments         Appointment[] @relation("MemberAppointments")
+  payments             Payment[]
+  announcementsCreated Announcement[]
+
+  @@map("profiles")
+}
+
+model Trainer {
+  id        String   @id @default(uuid()) @db.Uuid
+  profileId String   @unique @map("profile_id") @db.Uuid
+  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  bio       String?
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  availability TrainerAvailability[]
+  appointments Appointment[]
+
+  @@map("trainers")
+}
+
+model MembershipPlan {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  durationDays Int      @map("duration_days")
+  pricePhp     Decimal  @map("price_php") @db.Decimal(10, 2)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  memberships Membership[]
+
+  @@map("membership_plans")
+}
+
+model Membership {
+  id        String           @id @default(uuid()) @db.Uuid
+  memberId  String           @map("member_id") @db.Uuid
+  member    Profile          @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  planId    String           @map("plan_id") @db.Uuid
+  plan      MembershipPlan   @relation(fields: [planId], references: [id])
+  startsAt  DateTime         @map("starts_at")
+  endsAt    DateTime         @map("ends_at")
+  status    MembershipStatus @default(active)
+  createdAt DateTime         @default(now()) @map("created_at")
+  updatedAt DateTime         @updatedAt @map("updated_at")
+
+  @@index([memberId, status])
+  @@map("memberships")
+}
+
+model GymSettings {
+  id            String   @id @default("default")
+  sessionFeePhp Decimal  @default(500) @map("session_fee_php") @db.Decimal(10, 2)
+  qrStoragePath String?  @map("qr_storage_path")
+  timezone      String   @default("Asia/Manila")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@map("gym_settings")
+}
+
+model GymTheme {
+  id             String   @id @default("default")
+  bg             String   @default("#0B0D10")
+  surface        String   @default("#151A21")
+  text           String   @default("#F4F6F8")
+  muted          String   @default("#9AA4B2")
+  accent         String   @default("#E11D2E")
+  accentContrast String   @default("#FFFFFF") @map("accent_contrast")
+  success        String   @default("#22C55E")
+  warning        String   @default("#F59E0B")
+  danger         String   @default("#EF4444")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("gym_theme")
+}
+
+model Announcement {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  body        String
+  isPublished Boolean  @default(true) @map("is_published")
+  createdById String   @map("created_by_id") @db.Uuid
+  createdBy   Profile  @relation(fields: [createdById], references: [id])
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("announcements")
+}
+
+model TrainerAvailability {
+  id        String   @id @default(uuid()) @db.Uuid
+  trainerId String   @map("trainer_id") @db.Uuid
+  trainer   Trainer  @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  startsAt  DateTime @map("starts_at")
+  endsAt    DateTime @map("ends_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([trainerId, startsAt])
+  @@map("trainer_availability")
+}
+
+model Appointment {
+  id            String            @id @default(uuid()) @db.Uuid
+  memberId      String            @map("member_id") @db.Uuid
+  member        Profile           @relation("MemberAppointments", fields: [memberId], references: [id], onDelete: Cascade)
+  trainerId     String            @map("trainer_id") @db.Uuid
+  trainer       Trainer           @relation(fields: [trainerId], references: [id])
+  startsAt      DateTime          @map("starts_at")
+  endsAt        DateTime          @map("ends_at")
+  status        AppointmentStatus
+  holdExpiresAt DateTime?         @map("hold_expires_at")
+  cancelledAt   DateTime?         @map("cancelled_at")
+  completedAt   DateTime?         @map("completed_at")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+
+  payment Payment?
+
+  @@index([trainerId, startsAt])
+  @@index([memberId, status])
+  @@map("appointments")
+}
+
+model Payment {
+  id           String        @id @default(uuid()) @db.Uuid
+  appointmentId String       @unique @map("appointment_id") @db.Uuid
+  appointment  Appointment   @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  memberId     String        @map("member_id") @db.Uuid
+  member       Profile       @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  amountPhp    Decimal       @map("amount_php") @db.Decimal(10, 2)
+  status       PaymentStatus
+  reference    String?
+  verifiedAt   DateTime?     @map("verified_at")
+  verifiedById String?       @map("verified_by_id") @db.Uuid
+  rejectedAt   DateTime?     @map("rejected_at")
+  rejectReason String?       @map("reject_reason")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  refund Refund?
+
+  @@map("payments")
+}
+
+model Refund {
+  id        String       @id @default(uuid()) @db.Uuid
+  paymentId String       @unique @map("payment_id") @db.Uuid
+  payment   Payment      @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  amountPhp Decimal      @map("amount_php") @db.Decimal(10, 2)
+  reason    String
+  status    RefundStatus @default(queued)
+  sentAt    DateTime?    @map("sent_at")
+  sentById  String?      @map("sent_by_id") @db.Uuid
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+
+  @@map("refunds")
+}
