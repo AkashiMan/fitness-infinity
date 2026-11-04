@@ -1,0 +1,31 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "api": {
+      "root": "apps/api",
+      "framework": "nestjs",
+      "installCommand": "npm install --prefix ../.. --include=dev",
+      "buildCommand": "npm run db:generate --prefix ../.. && npm run build --prefix ../.. -w @fitness-infinity/api"
+    },
+    "web": {
+      "root": "apps/web",
+      "framework": "vite",
+      "installCommand": "npm install --prefix ../.. --include=dev",
+      "buildCommand": "npm run build --prefix ../.. -w @fitness-infinity/web"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "web"
+      }
+    }
+  ]
+}

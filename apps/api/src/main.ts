@@ -14,9 +14,10 @@ async function bootstrap() {
       forbidNonWhitelisted: true,
     }),
   );
-  const port = Number(process.env.API_PORT || 3001);
-  await app.listen(port, "127.0.0.1");
-  console.log(`Fitness Infinity API on http://127.0.0.1:${port}/api`);
+  const port = Number(process.env.PORT || process.env.API_PORT || 3001);
+  if (process.env.PORT) await app.listen(port);
+  else await app.listen(port, "127.0.0.1");
+  console.log(`Fitness Infinity API listening on port ${port}`);
 }
 
 bootstrap();
