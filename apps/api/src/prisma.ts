@@ -1,5 +1,5 @@
 import { Injectable, OnModuleInit } from "@nestjs/common";
-import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaPg } from "./generated/pg-adapter.js";
 import { PrismaClient } from "@prisma/client";
 
 export type BlockedSlotRecord = {

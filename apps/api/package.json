@@ -3,9 +3,10 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "start": "tsc -p tsconfig.json && concurrently -k -n tsc,api \"tsc -p tsconfig.json --watch --preserveWatchOutput --pretty false\" \"node --watch dist/main.js\"",
+    "start": "tsc -p tsconfig.json && npm run bundle:adapter && concurrently -k -n tsc,api \"tsc -p tsconfig.json --watch --preserveWatchOutput --pretty false\" \"node --watch dist/main.js\"",
     "start:prod": "node dist/main.js",
-    "build": "tsc -p tsconfig.json",
+    "bundle:adapter": "esbuild pg-adapter-entry.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/generated/pg-adapter.js",
+    "build": "tsc -p tsconfig.json && npm run bundle:adapter",
     "test": "vitest run"
   },
   "dependencies": {
@@ -30,6 +31,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/multer": "^2.0.0",
     "@types/node": "^24.7.2",
+    "esbuild": "^0.25.11",
     "tsx": "^4.20.6",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"
