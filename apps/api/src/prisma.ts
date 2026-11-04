@@ -52,8 +52,19 @@ export function weeklyHours(client: object): WeeklyHourDelegate {
   return (client as unknown as { trainerWeeklyHour: WeeklyHourDelegate }).trainerWeeklyHour;
 }
 
+function databaseUrl() {
+  const url = process.env.DATABASE_URL;
+  if (!url || /[?&]connection_limit=/.test(url)) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}connection_limit=1`;
+}
+
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit {
+  constructor() {
+    const url = databaseUrl();
+    super(url ? { datasources: { db: { url } } } : undefined);
+  }
+
   async onModuleInit() {
     await this.$connect();
   }

@@ -7,7 +7,7 @@ export function AuthPage({
   onAuthed,
 }: {
   mode?: "login" | "register";
-  onAuthed: () => void;
+  onAuthed: () => void | Promise<void>;
 }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -32,7 +32,7 @@ export function AuthPage({
         const { error: err } = await supabase.auth.signInWithPassword({ email, password });
         if (err) throw err;
       }
-      onAuthed();
+      await onAuthed();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in");
     } finally {

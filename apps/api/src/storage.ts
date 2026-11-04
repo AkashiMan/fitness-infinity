@@ -1,6 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { createAdminClient } from "@supabase/server/core";
-import { SupabaseClient } from "@supabase/supabase-js";
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
 @Injectable()
 export class StorageService {
@@ -10,11 +9,15 @@ export class StorageService {
   private getClient() {
     if (this.clientAttempted) return this.client;
     this.clientAttempted = true;
-    try {
-      this.client = createAdminClient();
-    } catch {
+    const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+    const key = process.env.SUPABASE_SECRET_KEY;
+    if (!url || !key) {
       this.client = null;
+      return null;
     }
+    this.client = createClient(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
     return this.client;
   }
 

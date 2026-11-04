@@ -7,8 +7,7 @@ import {
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { Role } from "@prisma/client";
-import { fromSupabaseUrl } from "@supabase/server";
-import { verifyCredentials } from "@supabase/server/core";
+import { createClient } from "@supabase/supabase-js";
 import { PrismaService } from "../prisma";
 
 const AUTH_TTL_MS = 30_000;
@@ -66,8 +65,9 @@ export class AuthGuard implements CanActivate {
     const token = header.startsWith("Bearer ") ? header.slice(7) : "";
     if (!token) throw new UnauthorizedException("Missing access token");
 
-    const supabaseUrl = process.env.SUPABASE_URL;
-    if (!supabaseUrl) throw new UnauthorizedException("Server auth is not configured");
+    const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+    const supabaseKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+    if (!supabaseUrl || !supabaseKey) throw new UnauthorizedException("Server auth is not configured");
 
     const cached = readVerified(token);
     if (cached) {
@@ -80,20 +80,16 @@ export class AuthGuard implements CanActivate {
       return true;
     }
 
-    const { data, error } = await verifyCredentials(
-      { token, apikey: null },
-      {
-        auth: "user",
-        audience: "authenticated",
-        issuer: fromSupabaseUrl(supabaseUrl),
-      },
-    );
-    if (error || !data.userClaims?.id) {
+    const client = createClient(supabaseUrl, supabaseKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data, error } = await client.auth.getUser(token);
+    if (error || !data.user?.id) {
       throw new UnauthorizedException("Invalid or expired token");
     }
 
-    const userId = data.userClaims.id;
-    const email = (data.userClaims.email || `${userId}@unknown.local`).toLowerCase();
+    const userId = data.user.id;
+    const email = (data.user.email || `${userId}@unknown.local`).toLowerCase();
     const profile = await this.prisma.profile.findUnique({
       where: { id: userId },
     });
