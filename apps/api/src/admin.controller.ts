@@ -65,37 +65,32 @@ export class AdminController {
 
   @Get("dashboard")
   async dashboard() {
-    const now = new Date();
-    const [members, trainers, verifying, queuedRefunds, upcoming, pendingPreview, upcomingPreview] = await Promise.all([
+    const [members, trainers, verifying, queuedRefunds, pendingPreview, refundRequests] = await Promise.all([
       this.prisma.profile.count({ where: { role: "member" } }),
       this.prisma.trainer.count({ where: { isActive: true } }),
       this.prisma.membership.count({ where: { status: "pending" } }),
       this.prisma.refund.count({ where: { status: "queued" } }),
-      this.prisma.appointment.count({
-        where: { status: { in: ["paid", "approved"] }, startsAt: { gte: now } },
-      }),
       this.prisma.membership.findMany({
         where: { status: "pending" },
         orderBy: { createdAt: "desc" },
         take: 6,
         include: { plan: true, member: true },
       }),
-      this.prisma.appointment.findMany({
-        where: { status: "approved", startsAt: { gte: now } },
-        orderBy: { startsAt: "asc" },
-        take: 6,
-        include: { member: true, trainer: { include: { profile: true } } },
+      this.prisma.refundRequest.findMany({
+        include: { member: true, membership: { include: { plan: true } } },
+        orderBy: { createdAt: "desc" },
       }),
     ]);
+    const rank: Record<string, number> = { pending: 0, approved: 1, denied: 2 };
+    refundRequests.sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || b.createdAt.getTime() - a.createdAt.getTime());
     return {
       members,
       trainers,
       verifying,
       queuedRefunds,
-      upcoming,
       pendingMemberships: verifying,
       pendingPreview,
-      upcomingPreview,
+      refundRequests,
     };
   }
 
@@ -193,7 +188,7 @@ export class AdminController {
   @Get("memberships")
   async memberships() {
     const rows = await this.prisma.membership.findMany({
-      include: { plan: true, member: true },
+      include: { plan: true, member: true, refund: true },
       orderBy: { createdAt: "desc" },
     });
     return rows.map((row) => ({
@@ -248,21 +243,32 @@ export class AdminController {
     });
   }
 
-  @Get("appointments")
-  appointments() {
-    return this.prisma.appointment.findMany({
-      include: {
-        member: true,
-        trainer: { include: { profile: true } },
-        payment: { include: { refund: true } },
-      },
-      orderBy: { startsAt: "desc" },
+  @Post("memberships/:id/refund")
+  async refundMembership(@Param("id") id: string) {
+    const row = await this.prisma.membership.findUnique({
+      where: { id },
+      include: { plan: true, refund: true },
     });
-  }
-
-  @Post("appointments/:id/cancel")
-  cancelAppointment(@Param("id") id: string) {
-    return this.booking.cancelByAdmin(id);
+    if (!row || !["active", "pending"].includes(row.status)) {
+      throw new BadRequestException("This membership cannot be refunded");
+    }
+    if (row.refund) {
+      throw new BadRequestException("This membership already has a refund");
+    }
+    const [, refund] = await this.prisma.$transaction([
+      this.prisma.membership.update({
+        where: { id },
+        data: { status: "cancelled" },
+      }),
+      this.prisma.refund.create({
+        data: {
+          membershipId: id,
+          amountPhp: row.plan.pricePhp,
+          reason: `Membership refund · ${row.plan.name}`,
+        },
+      }),
+    ]);
+    return refund;
   }
 
   @Get("payments")
@@ -295,6 +301,40 @@ export class AdminController {
   @Post("refunds/:id/sent")
   refundSent(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.booking.markRefundSent(user.id, id);
+  }
+
+  @Post("refund-requests/:id/approve")
+  async approveRefundRequest(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    const row = await this.prisma.refundRequest.findUnique({ where: { id } });
+    if (!row || row.status !== "pending") throw new BadRequestException("Only a pending refund request can be approved");
+    const [, request] = await this.prisma.$transaction([
+      this.prisma.membership.update({
+        where: { id: row.membershipId },
+        data: { status: "cancelled" },
+      }),
+      this.prisma.refundRequest.update({
+        where: { id },
+        data: { status: "approved", reviewedAt: new Date(), reviewedById: user.id, denyNote: null },
+        include: { member: true, membership: { include: { plan: true } } },
+      }),
+    ]);
+    return request;
+  }
+
+  @Post("refund-requests/:id/deny")
+  async denyRefundRequest(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: RejectDto) {
+    const row = await this.prisma.refundRequest.findUnique({ where: { id } });
+    if (!row || row.status !== "pending") throw new BadRequestException("Only a pending refund request can be denied");
+    return this.prisma.refundRequest.update({
+      where: { id },
+      data: {
+        status: "denied",
+        denyNote: body.reason?.trim() || null,
+        reviewedAt: new Date(),
+        reviewedById: user.id,
+      },
+      include: { member: true, membership: { include: { plan: true } } },
+    });
   }
 
   @Get("settings")

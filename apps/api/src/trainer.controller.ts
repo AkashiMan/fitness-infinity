@@ -288,6 +288,7 @@ export class TrainerController {
   }
 
   @Get("appointments")
+  @Roles("trainer")
   async appointments(@CurrentUser() user: AuthUser) {
     const trainer = await this.trainer(user.id);
     const rows = await this.prisma.appointment.findMany({
@@ -302,28 +303,39 @@ export class TrainerController {
   }
 
   @Post("appointments/:id/review")
+  @Roles("trainer")
   review(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: ReviewDto) {
     return this.booking.reviewSessionPayment(user.id, id, body.approve, body.reason);
   }
 
   @Post("appointments/:id/approve")
+  @Roles("trainer")
   approve(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.booking.approveByTrainer(user.id, id, true);
   }
 
   @Post("appointments/:id/reject")
+  @Roles("trainer")
   reject(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.booking.approveByTrainer(user.id, id, false);
   }
 
   @Post("appointments/:id/complete")
+  @Roles("trainer")
   complete(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.booking.complete(user.id, id);
   }
 
   @Post("appointments/:id/no-show")
+  @Roles("trainer")
   noShow(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.booking.markNoShow(user.id, id);
+  }
+
+  @Post("appointments/:id/cancel")
+  @Roles("trainer")
+  cancel(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.booking.cancelByTrainer(user.id, id);
   }
 }
 

@@ -93,6 +93,16 @@ export function TrainerAppointments() {
                         })}>No-show refund</button>
                       </>
                     ) : null}
+                    {!["completed", "cancelled", "expired", "no_show"].includes(a.status) ? (
+                      <button className="btn danger" onClick={() => confirmAction({
+                        title: "Cancel session",
+                        message: "Are you sure you want to cancel this session?",
+                        confirmLabel: "Cancel session",
+                        tone: "danger",
+                        success: "Session cancelled",
+                        run: () => act(`/trainer/appointments/${a.id}/cancel`),
+                      })}>Cancel</button>
+                    ) : null}
                   </div>
                 </div>
               </article>

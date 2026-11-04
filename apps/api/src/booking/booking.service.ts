@@ -599,9 +599,13 @@ export class BookingService {
     });
   }
 
-  async cancelByAdmin(appointmentId: string, now = new Date()) {
+  async cancelByTrainer(trainerProfileId: string, appointmentId: string, now = new Date()) {
+    const trainer = await this.prisma.trainer.findUnique({
+      where: { profileId: trainerProfileId },
+    });
+    if (!trainer) throw new ForbiddenException();
     const appt = await this.prisma.appointment.findUnique({ where: { id: appointmentId } });
-    if (!appt) throw new BadRequestException("Appointment not found");
+    if (!appt || appt.trainerId !== trainer.id) throw new ForbiddenException();
     return this.cancelByMember(appt.memberId, appointmentId, now);
   }
 
