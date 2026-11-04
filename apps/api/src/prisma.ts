@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit } from "@nestjs/common";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 
 export type BlockedSlotRecord = {
@@ -54,15 +55,21 @@ export function weeklyHours(client: object): WeeklyHourDelegate {
 
 function databaseUrl() {
   const url = process.env.DATABASE_URL;
-  if (!url || /[?&]connection_limit=/.test(url)) return url;
-  return `${url}${url.includes("?") ? "&" : "?"}connection_limit=1`;
+  if (!url) throw new Error("DATABASE_URL is not set");
+  return url;
 }
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit {
   constructor() {
-    const url = databaseUrl();
-    super(url ? { datasources: { db: { url } } } : undefined);
+    const connectionString = databaseUrl();
+    super({
+      adapter: new PrismaPg({
+        connectionString,
+        max: 1,
+        ssl: connectionString.includes("supabase.com") ? { rejectUnauthorized: false } : undefined,
+      }),
+    });
   }
 
   async onModuleInit() {
