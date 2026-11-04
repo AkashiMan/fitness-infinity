@@ -7,10 +7,10 @@
   ],
   "scripts": {
     "start": "concurrently -n api,web -c cyan,magenta \"npm run start -w @fitness-infinity/api\" \"npm run start -w @fitness-infinity/web\"",
-    "postinstall": "prisma generate",
+    "postinstall": "prisma generate && node scripts/patch-prisma-client.js",
     "db:migrate": "prisma migrate deploy",
     "db:dev": "prisma migrate dev",
-    "db:generate": "prisma generate",
+    "db:generate": "prisma generate && node scripts/patch-prisma-client.js",
     "db:status": "prisma migrate status",
     "db:push": "prisma db push",
     "test": "npm run test -w @fitness-infinity/api"
