@@ -13,6 +13,8 @@ function prismaMock() {
     },
     membership: { findFirst: vi.fn() },
     trainerAvailability: { findFirst: vi.fn(), findMany: vi.fn() },
+    trainerBlockedSlot: { findFirst: vi.fn(), findMany: vi.fn() },
+    profile: { findUniqueOrThrow: vi.fn() },
     gymSettings: { findUniqueOrThrow: vi.fn() },
     payment: { findUnique: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
     refund: { create: vi.fn(), update: vi.fn() },
@@ -29,6 +31,11 @@ describe("BookingService rules", () => {
     prisma = prismaMock();
     service = new BookingService(prisma as never);
     prisma.appointment.findMany.mockResolvedValue([]);
+    prisma.gymSettings.findUniqueOrThrow.mockResolvedValue({
+      cancellationRefundHours: 24,
+      noShowRefundPercent: 25,
+    });
+    prisma.trainerBlockedSlot.findMany.mockResolvedValue([]);
   });
 
   it("rejects booking without an active membership", async () => {
@@ -118,5 +125,21 @@ describe("BookingService rules", () => {
       payment: { status: "verifying" },
     });
     await expect(service.approveByTrainer("p", "a1", true)).rejects.toThrow(/verified paid/i);
+  });
+
+  it("skips a blocked start when listing slots", async () => {
+    const from = new Date("2026-11-05T00:00:00.000Z");
+    const to = new Date("2026-11-05T02:00:00.000Z");
+    prisma.trainerAvailability.findMany.mockResolvedValue([
+      { startsAt: from, endsAt: to },
+    ]);
+    prisma.trainerBlockedSlot.findMany.mockResolvedValue([{ startsAt: from }]);
+    const slots = await service.listSlots("t", from, to);
+    expect(slots).toEqual([
+      {
+        startsAt: new Date("2026-11-05T01:00:00.000Z").toISOString(),
+        endsAt: to.toISOString(),
+      },
+    ]);
   });
 });

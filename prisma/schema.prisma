@@ -15,9 +15,11 @@ enum Role {
 }
 
 enum MembershipStatus {
+  pending
   active
   expired
   cancelled
+  rejected
 }
 
 enum AppointmentStatus {
@@ -44,6 +46,13 @@ enum RefundStatus {
   sent
 }
 
+enum Meal {
+  breakfast
+  lunch
+  dinner
+  snack
+}
+
 model Profile {
   id        String   @id @db.Uuid
   email     String   @unique
@@ -51,11 +60,17 @@ model Profile {
   fullName  String?  @map("full_name")
   phone     String?
   address   String?
+  goal      String   @default("Maintenance")
+  darkMode  Boolean  @default(false) @map("dark_mode")
+  chosenTrainerId String? @map("chosen_trainer_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   trainer              Trainer?
+  chosenTrainer        Trainer?  @relation("MemberTrainer", fields: [chosenTrainerId], references: [id], onDelete: SetNull)
   memberships          Membership[]
+  foodLogs             FoodLog[]
+  membershipsReviewed  Membership[] @relation("MembershipReviewer")
   appointments         Appointment[] @relation("MemberAppointments")
   payments             Payment[]
   announcementsCreated Announcement[]
@@ -67,13 +82,20 @@ model Trainer {
   id        String   @id @default(uuid()) @db.Uuid
   profileId String   @unique @map("profile_id") @db.Uuid
   profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  bio       String?
-  isActive  Boolean  @default(true) @map("is_active")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  bio              String?
+  specialization   String   @default("General Fitness")
+  shiftStart       String   @default("08:00") @map("shift_start")
+  shiftEnd         String   @default("16:00") @map("shift_end")
+  paymentQrPath    String?  @map("payment_qr_path")
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
 
   availability TrainerAvailability[]
+  weeklyHours  TrainerWeeklyHour[]
+  blockedSlots TrainerBlockedSlot[]
   appointments Appointment[]
+  members      Profile[] @relation("MemberTrainer")
 
   @@map("trainers")
 }
@@ -81,6 +103,8 @@ model Trainer {
 model MembershipPlan {
   id           String   @id @default(uuid()) @db.Uuid
   name         String
+  description  String   @default("")
+  benefits     String[] @default([])
   durationDays Int      @map("duration_days")
   pricePhp     Decimal  @map("price_php") @db.Decimal(10, 2)
   isActive     Boolean  @default(true) @map("is_active")
@@ -98,11 +122,17 @@ model Membership {
   member    Profile          @relation(fields: [memberId], references: [id], onDelete: Cascade)
   planId    String           @map("plan_id") @db.Uuid
   plan      MembershipPlan   @relation(fields: [planId], references: [id])
-  startsAt  DateTime         @map("starts_at")
-  endsAt    DateTime         @map("ends_at")
-  status    MembershipStatus @default(active)
-  createdAt DateTime         @default(now()) @map("created_at")
-  updatedAt DateTime         @updatedAt @map("updated_at")
+  startsAt         DateTime         @map("starts_at")
+  endsAt           DateTime         @map("ends_at")
+  status           MembershipStatus @default(active)
+  reference        String?
+  proofStoragePath String?          @map("proof_storage_path")
+  rejectReason     String?          @map("reject_reason")
+  reviewedAt       DateTime?        @map("reviewed_at")
+  reviewedById     String?          @map("reviewed_by_id") @db.Uuid
+  reviewedBy       Profile?         @relation("MembershipReviewer", fields: [reviewedById], references: [id])
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
 
   @@index([memberId, status])
   @@map("memberships")
@@ -110,9 +140,12 @@ model Membership {
 
 model GymSettings {
   id            String   @id @default("default")
-  sessionFeePhp Decimal  @default(500) @map("session_fee_php") @db.Decimal(10, 2)
-  qrStoragePath String?  @map("qr_storage_path")
-  timezone      String   @default("Asia/Manila")
+  sessionFeePhp            Decimal  @default(500) @map("session_fee_php") @db.Decimal(10, 2)
+  qrStoragePath            String?  @map("qr_storage_path")
+  membershipQrPath         String?  @map("membership_qr_path")
+  cancellationRefundHours  Int      @default(24) @map("cancellation_refund_hours")
+  noShowRefundPercent      Int      @default(25) @map("no_show_refund_percent")
+  timezone                 String   @default("Asia/Manila")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
   @@map("gym_settings")
@@ -124,8 +157,8 @@ model GymTheme {
   surface        String   @default("#151A21")
   text           String   @default("#F4F6F8")
   muted          String   @default("#9AA4B2")
-  accent         String   @default("#E11D2E")
-  accentContrast String   @default("#FFFFFF") @map("accent_contrast")
+  accent         String   @default("#FACC15")
+  accentContrast String   @default("#0F172A") @map("accent_contrast")
   success        String   @default("#22C55E")
   warning        String   @default("#F59E0B")
   danger         String   @default("#EF4444")
@@ -159,6 +192,46 @@ model TrainerAvailability {
   @@map("trainer_availability")
 }
 
+model TrainerWeeklyHour {
+  id        String  @id @default(uuid()) @db.Uuid
+  trainerId String  @map("trainer_id") @db.Uuid
+  trainer   Trainer @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  weekday   Int
+  enabled   Boolean @default(false)
+  startTime String  @map("start_time")
+  endTime   String  @map("end_time")
+
+  @@unique([trainerId, weekday])
+  @@map("trainer_weekly_hours")
+}
+
+model FoodLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  memberId  String   @map("member_id") @db.Uuid
+  member    Profile  @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  loggedOn  DateTime @map("logged_on") @db.Date
+  meal      Meal
+  name      String
+  notes     String?
+  calories  Int?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([memberId, loggedOn])
+  @@map("food_logs")
+}
+
+model TrainerBlockedSlot {
+  id        String   @id @default(uuid()) @db.Uuid
+  trainerId String   @map("trainer_id") @db.Uuid
+  trainer   Trainer  @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  startsAt  DateTime @map("starts_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([trainerId, startsAt])
+  @@index([trainerId, startsAt])
+  @@map("trainer_blocked_slots")
+}
+
 model Appointment {
   id            String            @id @default(uuid()) @db.Uuid
   memberId      String            @map("member_id") @db.Uuid
@@ -168,6 +241,9 @@ model Appointment {
   startsAt      DateTime          @map("starts_at")
   endsAt        DateTime          @map("ends_at")
   status        AppointmentStatus
+  purpose       String            @default("Training session")
+  notes         String?
+  memberGoal    String            @default("Maintenance") @map("member_goal")
   holdExpiresAt DateTime?         @map("hold_expires_at")
   cancelledAt   DateTime?         @map("cancelled_at")
   completedAt   DateTime?         @map("completed_at")
@@ -188,8 +264,9 @@ model Payment {
   memberId     String        @map("member_id") @db.Uuid
   member       Profile       @relation(fields: [memberId], references: [id], onDelete: Cascade)
   amountPhp    Decimal       @map("amount_php") @db.Decimal(10, 2)
-  status       PaymentStatus
-  reference    String?
+  status            PaymentStatus
+  reference         String?
+  proofStoragePath  String?       @map("proof_storage_path")
   verifiedAt   DateTime?     @map("verified_at")
   verifiedById String?       @map("verified_by_id") @db.Uuid
   rejectedAt   DateTime?     @map("rejected_at")

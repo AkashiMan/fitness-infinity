@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import {
   CanActivate,
   ExecutionContext,
@@ -5,8 +6,46 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import jwt from "jsonwebtoken";
+import { Role } from "@prisma/client";
+import { fromSupabaseUrl } from "@supabase/server";
+import { verifyCredentials } from "@supabase/server/core";
 import { PrismaService } from "../prisma";
+
+const AUTH_TTL_MS = 30_000;
+
+type CachedAuth = {
+  id: string;
+  email: string;
+  role: Role;
+  fullName: string | null;
+  exp: number;
+};
+
+const verified = new Map<string, CachedAuth>();
+
+function tokenKey(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function readVerified(token: string) {
+  const key = tokenKey(token);
+  const row = verified.get(key);
+  if (!row) return null;
+  if (row.exp <= Date.now()) {
+    verified.delete(key);
+    return null;
+  }
+  return row;
+}
+
+function remember(token: string, user: Omit<CachedAuth, "exp">) {
+  const now = Date.now();
+  verified.set(tokenKey(token), { ...user, exp: now + AUTH_TTL_MS });
+  if (verified.size <= 200) return;
+  for (const [key, row] of verified) {
+    if (row.exp <= now) verified.delete(key);
+  }
+}
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -27,41 +66,61 @@ export class AuthGuard implements CanActivate {
     const token = header.startsWith("Bearer ") ? header.slice(7) : "";
     if (!token) throw new UnauthorizedException("Missing access token");
 
-    const secret = process.env.SUPABASE_JWT_SECRET;
-    if (!secret) throw new UnauthorizedException("Server auth is not configured");
+    const supabaseUrl = process.env.SUPABASE_URL;
+    if (!supabaseUrl) throw new UnauthorizedException("Server auth is not configured");
 
-    try {
-      const payload = jwt.verify(token, secret, {
-        algorithms: ["HS256"],
-      }) as { sub: string; email?: string };
-      const profile = await this.prisma.profile.findUnique({
-        where: { id: payload.sub },
-      });
-      if (!profile) {
-        const created = await this.prisma.profile.create({
-          data: {
-            id: payload.sub,
-            email: (payload.email || `${payload.sub}@unknown.local`).toLowerCase(),
-            role: "member",
-          },
-        });
-        req.user = {
-          id: created.id,
-          email: created.email,
-          role: created.role,
-          fullName: created.fullName,
-        };
-        return true;
-      }
+    const cached = readVerified(token);
+    if (cached) {
       req.user = {
-        id: profile.id,
-        email: profile.email,
-        role: profile.role,
-        fullName: profile.fullName,
+        id: cached.id,
+        email: cached.email,
+        role: cached.role,
+        fullName: cached.fullName,
       };
       return true;
-    } catch {
+    }
+
+    const { data, error } = await verifyCredentials(
+      { token, apikey: null },
+      {
+        auth: "user",
+        audience: "authenticated",
+        issuer: fromSupabaseUrl(supabaseUrl),
+      },
+    );
+    if (error || !data.userClaims?.id) {
       throw new UnauthorizedException("Invalid or expired token");
     }
+
+    const userId = data.userClaims.id;
+    const email = (data.userClaims.email || `${userId}@unknown.local`).toLowerCase();
+    const profile = await this.prisma.profile.findUnique({
+      where: { id: userId },
+    });
+    if (!profile) {
+      const created = await this.prisma.profile.create({
+        data: {
+          id: userId,
+          email,
+          role: "member",
+        },
+      });
+      req.user = {
+        id: created.id,
+        email: created.email,
+        role: created.role,
+        fullName: created.fullName,
+      };
+      remember(token, req.user);
+      return true;
+    }
+    req.user = {
+      id: profile.id,
+      email: profile.email,
+      role: profile.role,
+      fullName: profile.fullName,
+    };
+    remember(token, req.user);
+    return true;
   }
 }

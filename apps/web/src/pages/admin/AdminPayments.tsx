@@ -1,57 +1,102 @@
 import { useEffect, useState } from "react";
-import { api, php } from "../../lib/api";
-import { fmt } from "../../lib/time";
+import { api, php, readCache } from "../../lib/api";
+import { EmptyState, PageHeader, SectionCard, SkeletonList, SkeletonTable, StatusChip, useConfirm } from "../../components/ui";
 
 export function AdminPayments() {
-  const [rows, setRows] = useState<any[]>([]);
+  const [memberships, setMemberships] = useState<any[]>(() => readCache<any[]>("/admin/memberships") ?? []);
+  const [payments, setPayments] = useState<any[]>(() => readCache<any[]>("/admin/payments") ?? []);
+  const [ready, setReady] = useState(() => readCache("/admin/memberships") !== undefined && readCache("/admin/payments") !== undefined);
   const [err, setErr] = useState("");
+  const confirmAction = useConfirm();
+
   async function load() {
-    setRows(await api<any[]>("/admin/payments"));
+    const [plans, txs] = await Promise.all([api<any[]>("/admin/memberships"), api<any[]>("/admin/payments")]);
+    setMemberships(plans);
+    setPayments(txs);
+    setReady(true);
   }
-  useEffect(() => { load().catch((e) => setErr(e.message)); }, []);
+  useEffect(() => { load().catch((e) => { setErr(e.message); setReady(true); }); }, []);
+
+  const waiting = memberships.filter((row) => row.status === "pending");
+  const refunds = payments.filter((row) => row.refund);
 
   return (
-    <div>
-      <h1>Payments & refunds</h1>
+    <div className="page-shell">
+      <PageHeader
+        title="Payments and refunds"
+        description="Review membership package payments. Session payments are reviewed by the trainer. Mark a queued refund as sent once the gym has paid it."
+      />
       {err ? <div className="flash">{err}</div> : null}
-      <div className="panel">
-        <table>
-          <thead>
-            <tr><th>Member</th><th>Session</th><th>Amount</th><th>Status</th><th>Reference</th><th>Refund</th><th></th></tr>
-          </thead>
-          <tbody>
-            {rows.map((p) => (
-              <tr key={p.id}>
-                <td>{p.member.fullName || p.member.email}</td>
-                <td>{fmt(p.appointment.startsAt)}</td>
-                <td>{php(p.amountPhp)}</td>
-                <td><span className={`badge ${p.status === "verified" ? "ok" : p.status === "rejected" || p.status === "expired" ? "bad" : "warn"}`}>{p.status}</span></td>
-                <td>{p.reference || "—"}</td>
-                <td>
-                  {p.refund ? (
-                    <span>
-                      {php(p.refund.amountPhp)} {p.refund.status}
-                      {p.refund.status === "queued" ? (
-                        <button className="btn" style={{ marginLeft: 8 }} onClick={async () => { await api(`/admin/refunds/${p.refund.id}/sent`, { method: "POST" }); load(); }}>Mark sent</button>
-                      ) : null}
-                    </span>
-                  ) : "—"}
-                </td>
-                <td className="row">
-                  {p.status === "verifying" ? (
-                    <>
-                      <button className="btn success" onClick={async () => { await api(`/admin/payments/${p.id}/verify`, { method: "POST" }); load(); }}>Verify</button>
-                      <button className="btn danger" onClick={async () => { await api(`/admin/payments/${p.id}/reject`, { method: "POST", body: JSON.stringify({ reason: "Rejected" }) }); load(); }}>Reject</button>
-                    </>
-                  ) : p.status === "verified" ? (
-                    <button className="btn danger" onClick={async () => { await api(`/admin/payments/${p.id}/reject`, { method: "POST", body: JSON.stringify({ reason: "Rejected after verification" }) }); load(); }}>Reject</button>
+      <SectionCard title="Membership payments">
+        {!ready ? <SkeletonTable rows={4} cols={5} /> : waiting.length === 0 ? (
+          <EmptyState title="Nothing to review" description="Members submit a reference and proof from Packages." />
+        ) : (
+          <table>
+            <thead><tr><th>Member</th><th>Package</th><th>Reference</th><th>Proof</th><th></th></tr></thead>
+            <tbody>
+              {waiting.map((row) => (
+                <tr key={row.id}>
+                  <td>{row.member.fullName || row.member.email}</td>
+                  <td>{row.plan.name} · {php(row.plan.pricePhp)}</td>
+                  <td>{row.reference || "—"}</td>
+                  <td>{row.proofUrl ? <a href={row.proofUrl} target="_blank" rel="noreferrer">Open proof</a> : "—"}</td>
+                  <td className="row">
+                    <button className="btn success" onClick={() => confirmAction({
+                      title: "Approve payment",
+                      message: "Are you sure you want to approve this payment?",
+                      confirmLabel: "Approve",
+                      tone: "success",
+                      success: "Payment approved",
+                      run: async () => { await api(`/admin/memberships/${row.id}/verify`, { method: "POST" }); await load(); },
+                    })}>Verify</button>
+                    <button className="btn danger" onClick={() => confirmAction({
+                      title: "Reject payment",
+                      message: "Are you sure you want to reject this payment?",
+                      confirmLabel: "Reject",
+                      tone: "danger",
+                      reason: true,
+                      success: "Payment rejected",
+                      run: async (reason) => {
+                        await api(`/admin/memberships/${row.id}/reject`, { method: "POST", body: JSON.stringify({ reason: reason || undefined }) });
+                        await load();
+                      },
+                    })}>Reject</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </SectionCard>
+      <SectionCard title="Refunds">
+        {!ready ? <SkeletonList rows={3} /> : refunds.length === 0 ? (
+          <EmptyState title="No refunds" description="Cancelled sessions and no-shows that qualify will queue a refund here." />
+        ) : (
+          <div className="list-stack">
+            {refunds.map((row) => (
+              <div className="list-row" key={row.refund.id}>
+                <div>
+                  <strong>{row.member.fullName || row.member.email}</strong>
+                  <div className="muted">{php(row.refund.amountPhp)} · {row.refund.reason}</div>
+                </div>
+                <div className="row">
+                  <StatusChip status={row.refund.status} />
+                  {row.refund.status === "queued" ? (
+                    <button className="btn" onClick={() => confirmAction({
+                      title: "Mark refund sent",
+                      message: "Are you sure you want to mark this refund as sent?",
+                      confirmLabel: "Mark sent",
+                      tone: "primary",
+                      success: "Refund marked sent",
+                      run: async () => { await api(`/admin/refunds/${row.refund.id}/sent`, { method: "POST" }); await load(); },
+                    })}>Mark sent</button>
                   ) : null}
-                </td>
-              </tr>
+                </div>
+              </div>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </div>
+        )}
+      </SectionCard>
     </div>
   );
 }

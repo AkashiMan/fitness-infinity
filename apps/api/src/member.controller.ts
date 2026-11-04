@@ -1,17 +1,42 @@
-import { Body, Controller, Get, Param, Post, Query } from "@nestjs/common";
-import { IsString } from "class-validator";
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { Type } from "class-transformer";
+import { IsIn, IsInt, IsOptional, IsString, Matches, Min, MinLength } from "class-validator";
+import { memoryStorage } from "multer";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
-import { BookingService } from "./booking/booking.service";
+import { BookingService, membershipStanding } from "./booking/booking.service";
 import { PrismaService } from "./prisma";
 import { StorageService } from "./storage";
 
 class BookDto {
-  @IsString() trainerId!: string;
+  @IsOptional() @IsString() trainerId?: string;
   @IsString() startsAt!: string;
+  @IsOptional() @IsString() purpose?: string;
+}
+
+class TrainerChoiceDto {
+  @IsString() trainerId!: string;
+}
+
+class FoodDto {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) loggedOn!: string;
+  @IsIn(["breakfast", "lunch", "dinner", "snack"]) meal!: "breakfast" | "lunch" | "dinner" | "snack";
+  @IsString() @MinLength(1) name!: string;
+  @IsOptional() @IsString() notes?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) calories?: number;
 }
 
 class ReferenceDto {
+  @IsString() reference!: string;
+}
+
+class RescheduleDto {
+  @IsString() startsAt!: string;
+}
+
+class PurchaseDto {
+  @IsString() planId!: string;
   @IsString() reference!: string;
 }
 
@@ -26,11 +51,12 @@ export class MemberController {
 
   @Get("overview")
   async overview(@CurrentUser() user: AuthUser) {
-    const [membership, announcements, settings] = await Promise.all([
-      this.prisma.membership.findFirst({
+    const now = new Date();
+    const [memberships, announcements, settings, profile] = await Promise.all([
+      this.prisma.membership.findMany({
         where: { memberId: user.id },
-        orderBy: { endsAt: "desc" },
         include: { plan: true },
+        orderBy: { createdAt: "desc" },
       }),
       this.prisma.announcement.findMany({
         where: { isPublished: true },
@@ -38,14 +64,89 @@ export class MemberController {
         take: 5,
       }),
       this.prisma.gymSettings.findUniqueOrThrow({ where: { id: "default" } }),
+      this.prisma.profile.findUnique({
+        where: { id: user.id },
+        include: { chosenTrainer: { include: { profile: true } } },
+      }),
     ]);
+    const bookingGate = membershipStanding(memberships, now);
+    const membership =
+      memberships.find((row) => row.status === "active" && row.startsAt <= now && row.endsAt >= now) ||
+      memberships.find((row) => row.status === "pending") ||
+      memberships[0] ||
+      null;
+    const chosen = profile?.chosenTrainer;
     return {
       membership,
       announcements,
       sessionFeePhp: settings.sessionFeePhp,
+      sessionQrUrl: this.storage.getPublicUrl(settings.qrStoragePath),
+      membershipQrUrl: this.storage.getPublicUrl(settings.membershipQrPath),
       qrUrl: this.storage.getPublicUrl(settings.qrStoragePath),
-      canBook: await this.booking.hasActiveMembership(user.id),
+      canBook: bookingGate === "active",
+      bookingGate,
+      chosenTrainer: chosen
+        ? {
+            id: chosen.id,
+            name: chosen.profile.fullName || chosen.profile.email,
+            specialization: chosen.specialization,
+          }
+        : null,
     };
+  }
+
+  @Get("memberships")
+  async memberships(@CurrentUser() user: AuthUser) {
+    const rows = await this.prisma.membership.findMany({
+      where: { memberId: user.id },
+      include: { plan: true },
+      orderBy: { createdAt: "desc" },
+    });
+    return rows.map((row) => ({
+      ...row,
+      proofUrl: this.storage.getPublicUrl(row.proofStoragePath),
+    }));
+  }
+
+  @Get("plans")
+  plans() {
+    return this.prisma.membershipPlan.findMany({
+      where: { isActive: true },
+      orderBy: { durationDays: "asc" },
+    });
+  }
+
+  @Post("memberships")
+  @UseInterceptors(FileInterceptor("file", { storage: memoryStorage() }))
+  async buyMembership(
+    @CurrentUser() user: AuthUser,
+    @UploadedFile() file: Express.Multer.File,
+    @Body() body: PurchaseDto,
+  ) {
+    if (!file) throw new BadRequestException("Payment proof is required");
+    if (!body.reference?.trim()) throw new BadRequestException("Transaction reference is required");
+    const plan = await this.prisma.membershipPlan.findFirst({
+      where: { id: body.planId, isActive: true },
+    });
+    if (!plan) throw new BadRequestException("That package is not available");
+    const waiting = await this.prisma.membership.findFirst({
+      where: { memberId: user.id, status: "pending" },
+    });
+    if (waiting) throw new BadRequestException("You already have a membership payment waiting for review");
+    const uploaded = await this.storage.uploadProof(file);
+    const now = new Date();
+    return this.prisma.membership.create({
+      data: {
+        memberId: user.id,
+        planId: plan.id,
+        startsAt: now,
+        endsAt: now,
+        status: "pending",
+        reference: body.reference.trim(),
+        proofStoragePath: uploaded.path,
+      },
+      include: { plan: true },
+    });
   }
 
   @Get("trainers")
@@ -57,36 +158,104 @@ export class MemberController {
     });
   }
 
+  @Patch("trainer")
+  async chooseTrainer(@CurrentUser() user: AuthUser, @Body() body: TrainerChoiceDto) {
+    const trainer = await this.prisma.trainer.findFirst({
+      where: { id: body.trainerId, isActive: true },
+      include: { profile: true },
+    });
+    if (!trainer) throw new BadRequestException("Choose an active trainer");
+    await this.prisma.profile.update({
+      where: { id: user.id },
+      data: { chosenTrainerId: trainer.id },
+    });
+    return {
+      id: trainer.id,
+      name: trainer.profile.fullName || trainer.profile.email,
+      specialization: trainer.specialization,
+    };
+  }
+
+  @Get("food")
+  food(@CurrentUser() user: AuthUser) {
+    return this.prisma.foodLog.findMany({
+      where: { memberId: user.id },
+      orderBy: [{ loggedOn: "desc" }, { createdAt: "desc" }],
+    });
+  }
+
+  @Post("food")
+  addFood(@CurrentUser() user: AuthUser, @Body() body: FoodDto) {
+    return this.prisma.foodLog.create({
+      data: {
+        memberId: user.id,
+        loggedOn: new Date(`${body.loggedOn}T00:00:00.000Z`),
+        meal: body.meal,
+        name: body.name.trim(),
+        notes: body.notes?.trim() || null,
+        calories: body.calories,
+      },
+    });
+  }
+
+  @Delete("food/:id")
+  async removeFood(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    const row = await this.prisma.foodLog.findFirst({ where: { id, memberId: user.id } });
+    if (!row) throw new ForbiddenException("You can only delete your own food entry");
+    await this.prisma.foodLog.delete({ where: { id } });
+    return { ok: true };
+  }
+
   @Get("slots")
-  slots(
-    @Query("trainerId") trainerId: string,
-    @Query("from") from: string,
-    @Query("to") to: string,
-  ) {
+  async slots(@CurrentUser() user: AuthUser, @Query("from") from: string, @Query("to") to: string) {
+    if (!(await this.booking.hasActiveMembership(user.id))) {
+      throw new ForbiddenException("An active membership is required to book a session");
+    }
+    const profile = await this.prisma.profile.findUnique({ where: { id: user.id } });
+    const trainerId = (profile as { chosenTrainerId?: string | null } | null)?.chosenTrainerId;
+    if (!trainerId) throw new ForbiddenException("Choose a trainer before booking a session");
     return this.booking.listSlots(trainerId, new Date(from), new Date(to));
   }
 
   @Get("appointments")
-  appointments(@CurrentUser() user: AuthUser) {
-    return this.prisma.appointment.findMany({
-      where: { memberId: user.id },
-      include: { payment: { include: { refund: true } }, trainer: { include: { profile: true } } },
-      orderBy: { startsAt: "desc" },
-    });
+  async appointments(@CurrentUser() user: AuthUser) {
+    const [rows, settings] = await Promise.all([
+      this.prisma.appointment.findMany({
+        where: { memberId: user.id },
+        include: { payment: { include: { refund: true } }, trainer: { include: { profile: true } } },
+        orderBy: { startsAt: "desc" },
+      }),
+      this.prisma.gymSettings.findUniqueOrThrow({ where: { id: "default" } }),
+    ]);
+    const fallback = this.storage.getPublicUrl(settings.qrStoragePath);
+    return rows.map((row) => ({
+      ...row,
+      sessionQrUrl: this.storage.getPublicUrl(row.trainer.paymentQrPath) || fallback,
+      proofUrl: this.storage.getPublicUrl(row.payment?.proofStoragePath || null),
+    }));
   }
 
   @Post("appointments")
   book(@CurrentUser() user: AuthUser, @Body() body: BookDto) {
-    return this.booking.book(user.id, body.trainerId, new Date(body.startsAt));
+    return this.booking.book(user.id, body.trainerId, new Date(body.startsAt), body.purpose);
   }
 
   @Post("appointments/:id/reference")
-  reference(
+  @UseInterceptors(FileInterceptor("file", { storage: memoryStorage() }))
+  async reference(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
+    @UploadedFile() file: Express.Multer.File,
     @Body() body: ReferenceDto,
   ) {
-    return this.booking.submitReference(user.id, id, body.reference);
+    if (!file) throw new BadRequestException("Payment proof is required");
+    const uploaded = await this.storage.uploadProof(file);
+    return this.booking.submitReference(user.id, id, body.reference, uploaded.path);
+  }
+
+  @Post("appointments/:id/reschedule")
+  reschedule(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: RescheduleDto) {
+    return this.booking.reschedule(user.id, id, new Date(body.startsAt));
   }
 
   @Post("appointments/:id/cancel")

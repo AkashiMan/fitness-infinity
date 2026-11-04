@@ -1,14 +1,23 @@
 import { Body, Controller, Get, Patch, UnauthorizedException } from "@nestjs/common";
-import { IsOptional, IsString, MinLength } from "class-validator";
+import { IsBoolean, IsIn, IsOptional, IsString, Matches, MinLength } from "class-validator";
 import { createClient } from "@supabase/supabase-js";
 import { CurrentUser } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
 import { PrismaService } from "./prisma";
+import { StorageService } from "./storage";
+
+const GOALS = ["Weight loss", "Muscle gain", "Endurance", "Maintenance"] as const;
 
 class ProfileDto {
   @IsOptional() @IsString() fullName?: string;
   @IsOptional() @IsString() phone?: string;
   @IsOptional() @IsString() address?: string;
+  @IsOptional() @IsIn(GOALS) goal?: string;
+  @IsOptional() @IsString() specialization?: string;
+  @IsOptional() @Matches(/^\d{2}:\d{2}$/) shiftStart?: string;
+  @IsOptional() @Matches(/^\d{2}:\d{2}$/) shiftEnd?: string;
+  @IsOptional() @IsString() bio?: string;
+  @IsOptional() @IsBoolean() darkMode?: boolean;
 }
 
 class PasswordDto {
@@ -18,7 +27,10 @@ class PasswordDto {
 
 @Controller()
 export class MeController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
 
   @Get("me")
   async me(@CurrentUser() user: AuthUser) {
@@ -26,27 +38,48 @@ export class MeController {
       where: { id: user.id },
       include: { trainer: true },
     });
-    return profile;
+    const trainer = profile.trainer as unknown as { paymentQrPath: string | null } | null;
+    return {
+      ...profile,
+      trainer: trainer
+        ? { ...profile.trainer, qrUrl: this.storage.getPublicUrl(trainer.paymentQrPath) }
+        : null,
+    };
   }
 
   @Patch("me")
-  update(@CurrentUser() user: AuthUser, @Body() body: ProfileDto) {
-    return this.prisma.profile.update({
+  async update(@CurrentUser() user: AuthUser, @Body() body: ProfileDto) {
+    const profile = await this.prisma.profile.update({
       where: { id: user.id },
       data: {
         fullName: body.fullName,
         phone: body.phone,
         address: body.address,
+        goal: body.goal,
+        darkMode: body.darkMode,
       },
+      include: { trainer: true },
     });
+    if (profile.trainer && (body.specialization !== undefined || body.shiftStart !== undefined || body.shiftEnd !== undefined || body.bio !== undefined)) {
+      await (this.prisma.trainer.update.bind(this.prisma.trainer) as unknown as (args: object) => Promise<unknown>)({
+        where: { id: profile.trainer.id },
+        data: {
+          specialization: body.specialization,
+          shiftStart: body.shiftStart,
+          shiftEnd: body.shiftEnd,
+          bio: body.bio,
+        },
+      });
+    }
+    return this.me(user);
   }
 
   @Patch("me/password")
   async password(@CurrentUser() user: AuthUser, @Body() body: PasswordDto) {
     const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-    const anon = process.env.VITE_SUPABASE_ANON_KEY;
-    if (!url || !anon) throw new UnauthorizedException("Auth is not configured");
-    const client = createClient(url, anon);
+    const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+    if (!url || !publishableKey) throw new UnauthorizedException("Auth is not configured");
+    const client = createClient(url, publishableKey);
     const { error: signInError } = await client.auth.signInWithPassword({
       email: user.email,
       password: body.currentPassword,

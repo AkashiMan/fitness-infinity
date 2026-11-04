@@ -1,17 +1,55 @@
 import { useEffect, useState } from "react";
-import { api } from "../../lib/api";
+import { Link, useOutletContext } from "react-router-dom";
+import { Me } from "../../App";
+import { api, readCache } from "../../lib/api";
+import { fmt } from "../../lib/time";
+import { EmptyState, PageHeader, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, greeting } from "../../components/ui";
 
 export function TrainerHome() {
-  const [d, setD] = useState<any>(null);
-  useEffect(() => { api("/trainer/overview").then(setD); }, []);
-  if (!d) return <p className="muted">Loading…</p>;
+  const me = useOutletContext<Me>();
+  const name = me.fullName?.split(" ")[0] || "Trainer";
+  const [d, setD] = useState<any>(() => readCache("/trainer/overview") ?? null);
+  const [rows, setRows] = useState<any[]>(() => readCache<any[]>("/trainer/appointments") ?? []);
+  useEffect(() => {
+    api("/trainer/overview").then(setD).catch(() => undefined);
+    api<any[]>("/trainer/appointments").then(setRows).catch(() => undefined);
+  }, []);
+  const waiting = rows.filter((row) => row.status === "verifying");
+  const upcoming = rows.filter((row) => row.status === "approved" && new Date(row.startsAt) >= new Date());
+  const today = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  const shift = d?.trainer ? `${d.trainer.shiftStart}–${d.trainer.shiftEnd}` : "—";
+
   return (
-    <div>
-      <h1>Trainer dashboard</h1>
-      <div className="cards">
-        <div className="card"><div className="muted">Upcoming paid/approved</div><div className="stat">{d.upcoming}</div></div>
-        <div className="card"><div className="muted">Waiting for your approval</div><div className="stat">{d.pendingApproval}</div></div>
+    <div className="page-shell">
+      <PageHeader kicker={greeting()} title={name} description={today} actions={<Link className="btn" to="/trainer/appointments">Open sessions</Link>} />
+      {!d ? <SkeletonStats count={3} /> : (
+      <div className="stat-grid">
+        <StatTile label="Upcoming sessions" value={d ? d.upcoming : "—"} hint="You already approved" to="/trainer/appointments" />
+        <StatTile label="Payments to review" value={d ? d.pendingApproval : "—"} hint="Session proofs from members" to="/trainer/appointments" />
+        <StatTile label="Shift" value={shift} hint="Members book inside your windows" to="/trainer/availability" />
       </div>
+      )}
+      <SectionCard title="Sessions that need you" action={<Link className="section-link" to="/trainer/appointments">View all</Link>}>
+        {!d && rows.length === 0 ? (
+          <SkeletonList rows={3} />
+        ) : waiting.length === 0 && upcoming.length === 0 ? (
+          <EmptyState title="Nothing waiting" description="Session payments members submit, and upcoming approved sessions, will appear here." />
+        ) : (
+          <div className="list-stack">
+            {(waiting.length ? waiting : upcoming).slice(0, 6).map((row) => (
+              <div className="list-row" key={row.id}>
+                <div className="session-main">
+                  <div className="session-head">
+                    <strong>{row.member.fullName || row.member.email}</strong>
+                    <StatusChip status={row.status} />
+                  </div>
+                  <div className="muted">{fmt(row.startsAt)}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </SectionCard>
     </div>
   );
 }
