@@ -2,21 +2,26 @@ import { useEffect, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { Me } from "../../App";
 import { api, php, readCache } from "../../lib/api";
-import { fmt } from "../../lib/time";
-import { EmptyState, PageHeader, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, greeting } from "../../components/ui";
+import { EmptyState, PageHeader, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, greeting, useConfirm } from "../../components/ui";
 
 export function AdminHome() {
   const me = useOutletContext<Me>();
   const name = me.fullName?.split(" ")[0] || "Admin";
   const [d, setD] = useState<any>(() => readCache("/admin/dashboard") ?? null);
   const [err, setErr] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const confirmAction = useConfirm();
+
+  function load() {
+    return api("/admin/dashboard").then(setD);
+  }
 
   useEffect(() => {
-    api("/admin/dashboard").then(setD).catch((e) => setErr(e instanceof Error ? e.message : "Could not load the dashboard"));
+    load().catch((e) => setErr(e instanceof Error ? e.message : "Could not load the dashboard"));
   }, []);
 
   const reviewing = d?.pendingPreview || [];
-  const upcoming = d?.upcomingPreview || [];
+  const requests = d?.refundRequests || [];
 
   return (
     <div className="page-shell">
@@ -33,10 +38,9 @@ export function AdminHome() {
         <StatTile label="Active trainers" value={d.trainers} hint="Available for booking" to="/admin/trainers" />
         <StatTile label="Payments waiting" value={d.pendingMemberships ?? d.verifying} hint="Package payments for review" to="/admin/payments" />
         <StatTile label="Refunds queued" value={d.queuedRefunds} hint="Waiting to be sent" to="/admin/payments" />
-        <StatTile label="Upcoming sessions" value={d.upcoming} hint="Approved by a trainer" to="/admin/appointments" />
       </div>
-      ) : <SkeletonStats count={5} />}
-      <div className="section-grid two">
+      ) : <SkeletonStats count={4} />}
+      <div className="section-grid">
         <SectionCard title="Package payments" action={<Link className="section-link" to="/admin/payments">View all</Link>}>
           {!d ? <SkeletonList rows={3} /> : reviewing.length === 0 ? (
             <EmptyState title="Nothing waiting" description="Membership payments members submit will show up here for review." />
@@ -54,24 +58,70 @@ export function AdminHome() {
             </div>
           )}
         </SectionCard>
-        <SectionCard title="Upcoming sessions" action={<Link className="section-link" to="/admin/appointments">Open schedule</Link>}>
-          {!d ? <SkeletonList rows={3} /> : upcoming.length === 0 ? (
-            <EmptyState title="No upcoming sessions" description="Sessions a trainer has approved will appear here." />
-          ) : (
-            <div className="list-stack">
-              {upcoming.map((row: any) => (
-                <div className="list-row" key={row.id}>
-                  <div>
-                    <strong>{row.member.fullName || row.member.email}</strong>
-                    <div className="muted">{fmt(row.startsAt)} · {row.trainer?.profile?.fullName || "Trainer"}</div>
-                  </div>
-                  <StatusChip status={row.status} />
-                </div>
-              ))}
-            </div>
-          )}
-        </SectionCard>
       </div>
+      <SectionCard title="Refund requests">
+        {!d ? <SkeletonList rows={3} /> : requests.length === 0 ? (
+          <EmptyState title="No refund requests" description="Members submit a reason and payout account from their home page." />
+        ) : (
+          <div className="list-stack">
+            {requests.map((row: any) => (
+              <article className="list-row" key={row.id} style={{ alignItems: "flex-start" }}>
+                <div className="session-main">
+                  <div className="session-head">
+                    <strong>{row.member.fullName || row.member.email}</strong>
+                    <StatusChip status={row.status} />
+                  </div>
+                  <div className="muted">{row.membership.plan.name} · {php(row.amountPhp)}</div>
+                  {openId === row.id ? (
+                    <div style={{ marginTop: 10 }}>
+                      <p><strong>Reason.</strong> {row.reason}</p>
+                      <p><strong>Account.</strong> {row.accountDetails}</p>
+                      {row.denyNote ? <p className="muted">Note sent to the member: {row.denyNote}</p> : null}
+                      {row.status === "pending" ? (
+                        <div className="row">
+                          <button className="btn success" type="button" onClick={() => confirmAction({
+                            title: "Approve refund",
+                            message: `Are you sure you want to approve this refund of ${php(row.amountPhp)}? The package will end. Send the money to the account shown here.`,
+                            confirmLabel: "Approve",
+                            tone: "success",
+                            success: "Refund approved",
+                            run: async () => {
+                              await api(`/admin/refund-requests/${row.id}/approve`, { method: "POST" });
+                              setOpenId(row.id);
+                              await load();
+                            },
+                          })}>Approve</button>
+                          <button className="btn danger" type="button" onClick={() => confirmAction({
+                            title: "Deny refund",
+                            message: "Are you sure you want to deny this refund request? The package stays in place.",
+                            confirmLabel: "Deny",
+                            tone: "danger",
+                            reason: true,
+                            success: "Refund denied",
+                            run: async (note) => {
+                              await api(`/admin/refund-requests/${row.id}/deny`, {
+                                method: "POST",
+                                body: JSON.stringify({ reason: note || undefined }),
+                              });
+                              setOpenId(row.id);
+                              await load();
+                            },
+                          })}>Deny</button>
+                        </div>
+                      ) : (
+                        <p className="muted">{row.status === "approved" ? "Use the account details above to send the refund." : "This request was denied."}</p>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+                <button className="btn secondary" type="button" onClick={() => setOpenId((current) => current === row.id ? null : row.id)}>
+                  {openId === row.id ? "Hide" : "Review"}
+                </button>
+              </article>
+            ))}
+          </div>
+        )}
+      </SectionCard>
     </div>
   );
 }

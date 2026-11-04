@@ -3,109 +3,149 @@ import { api, php, readCache } from "../../lib/api";
 import { fmt } from "../../lib/time";
 import { EmptyState, PageHeader, SectionCard, SkeletonTable, StatusChip, useConfirm } from "../../components/ui";
 
+const ROLES = ["member", "trainer", "admin"];
+
+function displayName(row: { fullName?: string | null }) {
+  return row.fullName?.trim() || "—";
+}
+
+function packageName(row: { memberships?: { plan?: { name?: string } }[] }) {
+  return row.memberships?.[0]?.plan?.name || "";
+}
+
 export function AdminMembers() {
   const [rows, setRows] = useState<any[]>(() => readCache<any[]>("/admin/members") ?? []);
-  const [plans, setPlans] = useState<any[]>(() => readCache<any[]>("/admin/plans") ?? []);
   const [ready, setReady] = useState(() => readCache("/admin/members") !== undefined);
   const [err, setErr] = useState("");
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [goal, setGoal] = useState("");
+  const [role, setRole] = useState("");
+  const [membership, setMembership] = useState("");
   const confirmAction = useConfirm();
 
   async function load() {
-    const [m, p] = await Promise.all([api<any[]>("/admin/members"), api<any[]>("/admin/plans")]);
-    setRows(m);
-    setPlans(p);
+    setRows(await api<any[]>("/admin/members"));
     setReady(true);
   }
   useEffect(() => { load().catch((e) => { setErr(e.message); setReady(true); }); }, []);
 
+  const names = [...new Set(rows.map(displayName))].sort((a, b) => a.localeCompare(b));
+  const goals = [...new Set(rows.map((row) => row.goal || "Maintenance"))].sort((a, b) => a.localeCompare(b));
+  const packages = [...new Set(rows.map(packageName).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const query = email.trim().toLowerCase();
+  const visible = rows.filter((row) => {
+    if (query && !String(row.email || "").toLowerCase().includes(query)) return false;
+    if (name && displayName(row) !== name) return false;
+    if (goal && (row.goal || "Maintenance") !== goal) return false;
+    if (role && row.role !== role) return false;
+    if (membership === "none") return !packageName(row);
+    if (membership && packageName(row) !== membership) return false;
+    return true;
+  });
+
   return (
     <div className="page-shell">
-      <PageHeader title="Members" description="Change a role, assign a package directly, or cancel one. Members can also buy a package and wait for review." />
+      <PageHeader title="Members" description="Change a role, or refund an active or pending package. Members can also buy a package and wait for review." />
       {err ? <div className="flash">{err}</div> : null}
       <SectionCard title="People">
         {!ready ? <SkeletonTable rows={6} cols={6} /> : rows.length === 0 ? (
           <EmptyState title="No accounts yet" description="Members appear here after they register." />
         ) : (
-          <table>
-            <thead><tr><th>Name</th><th>Email</th><th>Goal</th><th>Role</th><th>Membership</th><th></th></tr></thead>
-            <tbody>
-              {rows.map((r) => {
-                const mem = r.memberships?.[0];
-                return (
-                  <tr key={r.id}>
-                    <td>{r.fullName || "—"}</td>
-                    <td>{r.email}</td>
-                    <td>{r.goal || "Maintenance"}</td>
-                    <td>
-                      <select
-                        value={r.role}
-                        onChange={(e) => {
-                          const role = e.target.value;
-                          confirmAction({
-                            title: "Change role",
-                            message: `Are you sure you want to change this account to ${role}?`,
-                            confirmLabel: "Change role",
-                            tone: "primary",
-                            success: "Role updated",
-                            run: async () => {
-                              await api(`/admin/users/${r.id}/role`, { method: "PATCH", body: JSON.stringify({ role }) });
-                              await load();
-                            },
-                          });
-                        }}
-                      >
-                        <option value="member">member</option>
-                        <option value="trainer">trainer</option>
-                        <option value="admin">admin</option>
-                      </select>
-                    </td>
-                    <td>
-                      {mem ? (
-                        <span>{mem.plan.name} until {fmt(mem.endsAt, "MMM d, yyyy")} <StatusChip status={mem.status} /></span>
-                      ) : "None"}
-                    </td>
-                    <td>
-                      {mem && ["active", "pending"].includes(mem.status) ? (
-                        <button className="btn secondary" onClick={() => confirmAction({
-                          title: "Cancel membership",
-                          message: "Are you sure you want to cancel this membership?",
-                          confirmLabel: "Cancel membership",
-                          tone: "danger",
-                          success: "Membership cancelled",
-                          run: async () => { await api(`/admin/memberships/${mem.id}/cancel`, { method: "POST" }); await load(); },
-                        })}>Cancel</button>
-                      ) : null}
-                      <select
-                        defaultValue=""
-                        onChange={(e) => {
-                          const planId = e.target.value;
-                          e.target.value = "";
-                          if (!planId) return;
-                          const plan = plans.find((item) => item.id === planId);
-                          confirmAction({
-                            title: "Assign plan",
-                            message: `Are you sure you want to assign ${plan?.name || "this plan"}?`,
-                            confirmLabel: "Assign",
-                            tone: "primary",
-                            success: "Plan assigned",
-                            run: async () => {
-                              await api("/admin/memberships", { method: "POST", body: JSON.stringify({ memberId: r.id, planId }) });
-                              await load();
-                            },
-                          });
-                        }}
-                      >
-                        <option value="">Assign plan…</option>
-                        {plans.filter((p) => p.isActive).map((p) => (
-                          <option key={p.id} value={p.id}>{p.name} · {php(p.pricePhp)}</option>
-                        ))}
-                      </select>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <>
+            <div className="filters">
+              <label className="field">
+                <span>Email</span>
+                <input type="search" value={email} placeholder="Search by email" onChange={(e) => setEmail(e.target.value)} />
+              </label>
+              <label className="field">
+                <span>Name</span>
+                <select value={name} onChange={(e) => setName(e.target.value)}>
+                  <option value="">All</option>
+                  {names.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span>Goal</span>
+                <select value={goal} onChange={(e) => setGoal(e.target.value)}>
+                  <option value="">All</option>
+                  {goals.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span>Role</span>
+                <select value={role} onChange={(e) => setRole(e.target.value)}>
+                  <option value="">All</option>
+                  {ROLES.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span>Membership</span>
+                <select value={membership} onChange={(e) => setMembership(e.target.value)}>
+                  <option value="">All</option>
+                  <option value="none">None</option>
+                  {packages.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
+              </label>
+            </div>
+            {visible.length === 0 ? (
+              <EmptyState title="No matching accounts" description="Try another email or a different filter." />
+            ) : (
+              <table>
+                <thead><tr><th>Name</th><th>Email</th><th>Goal</th><th>Role</th><th>Membership</th><th></th></tr></thead>
+                <tbody>
+                  {visible.map((r) => {
+                    const mem = r.memberships?.[0];
+                    return (
+                      <tr key={r.id}>
+                        <td>{displayName(r)}</td>
+                        <td>{r.email}</td>
+                        <td>{r.goal || "Maintenance"}</td>
+                        <td>
+                          <select
+                            value={r.role}
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              confirmAction({
+                                title: "Change role",
+                                message: `Are you sure you want to change this account to ${next}?`,
+                                confirmLabel: "Change role",
+                                tone: "primary",
+                                success: "Role updated",
+                                run: async () => {
+                                  await api(`/admin/users/${r.id}/role`, { method: "PATCH", body: JSON.stringify({ role: next }) });
+                                  await load();
+                                },
+                              });
+                            }}
+                          >
+                            {ROLES.map((item) => <option key={item} value={item}>{item}</option>)}
+                          </select>
+                        </td>
+                        <td>
+                          {mem ? (
+                            <span>{mem.plan.name} until {fmt(mem.endsAt, "MMM d, yyyy")} <StatusChip status={mem.status} /></span>
+                          ) : "None"}
+                        </td>
+                        <td>
+                          {mem && ["active", "pending"].includes(mem.status) ? (
+                            <button className="btn danger" onClick={() => confirmAction({
+                              title: "Refund membership",
+                              message: `Are you sure you want to refund ${mem.plan.name}? The package will end and ${php(mem.plan.pricePhp)} will be queued.`,
+                              confirmLabel: "Refund",
+                              tone: "danger",
+                              success: "Refund queued",
+                              run: async () => { await api(`/admin/memberships/${mem.id}/refund`, { method: "POST" }); await load(); },
+                            })}>Refund</button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </>
         )}
       </SectionCard>
     </div>

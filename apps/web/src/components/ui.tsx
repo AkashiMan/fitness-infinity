@@ -12,7 +12,7 @@ export function greeting() {
 export function statusTone(status: string) {
   const value = status.toLowerCase();
   if (["verified", "approved", "completed", "active", "sent", "paid"].includes(value)) return "ok";
-  if (["rejected", "expired", "cancelled", "no_show"].includes(value)) return "bad";
+  if (["rejected", "expired", "cancelled", "no_show", "denied"].includes(value)) return "bad";
   if (["verifying", "awaiting_payment", "queued", "pending"].includes(value)) return "warn";
   return "progress";
 }
