@@ -6,6 +6,6 @@ export function applyColorScheme(dark: boolean) {
 }
 
 export function clearColorScheme() {
-  document.documentElement.classList.remove("dark");
+  document.documentElement.classList.add("dark");
   localStorage.removeItem(SCHEME_KEY);
 }

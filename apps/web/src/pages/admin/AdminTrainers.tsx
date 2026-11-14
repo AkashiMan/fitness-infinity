@@ -10,12 +10,13 @@ export function AdminTrainers() {
     api<any[]>("/admin/trainers").then((data) => { setRows(data); setReady(true); }).catch(() => setReady(true));
   }, []);
   return (
-    <div className="page-shell">
+    <div className="page-shell page-fill">
       <PageHeader title="Trainers" description="Update a trainer bio or mark them inactive so members cannot book them." />
       <SectionCard title="Trainer roster">
         {!ready ? <SkeletonTable rows={5} cols={4} /> : rows.length === 0 ? (
           <EmptyState title="No trainers yet" description="Promote a member to trainer and a trainer profile is created automatically." />
         ) : (
+          <div className="data-scroll">
           <table>
             <thead><tr><th>Name</th><th>Email</th><th>Bio</th><th>Active</th></tr></thead>
             <tbody>
@@ -59,6 +60,7 @@ export function AdminTrainers() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </SectionCard>
     </div>

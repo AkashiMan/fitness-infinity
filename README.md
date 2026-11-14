@@ -22,10 +22,16 @@ cd /d C:\Users\Nathan\Desktop\fitness-infinity
 npm install
 npm run db:generate
 npm run db:migrate
-npm start
 ```
 
-Open `http://127.0.0.1:4173/`.
+Start the API and the website in two terminals:
+
+```bat
+npm run dev:api
+npm run dev
+```
+
+Open `http://127.0.0.1:4173/`. Start the API first so the website proxy has something to reach.
 
 If `node` is not on PATH, call `"C:\Program Files\nodejs\node.exe"` and `"C:\Program Files\nodejs\npm.cmd"` instead.
 
@@ -62,13 +68,14 @@ Default session fee is ₱500 until Admin changes it and uploads the gym QR.
 
 ## Theme
 
-Admin → Theme edits CSS color tokens stored in `gym_theme`. The login screen and all three dashboards use the same palette.
+Colors are fixed in the stylesheet. Light and Dark only switch the color scheme.
 
 ## Scripts
 
 | Script | Purpose |
 | --- | --- |
-| `npm start` | API + web |
+| `npm run dev:api` | Nest API on port 3001 |
+| `npm run dev` | Admin, member, and trainer website |
 | `npm test` | Booking rule unit tests |
 | `npm run db:migrate` | Apply Prisma migrations |
 | `npm run db:generate` | Generate Prisma client |

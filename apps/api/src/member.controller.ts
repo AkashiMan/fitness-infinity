@@ -1,12 +1,14 @@
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
-import { Type } from "class-transformer";
-import { IsIn, IsInt, IsOptional, IsString, Matches, Min, MinLength } from "class-validator";
+import { Transform, Type } from "class-transformer";
+import { IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, MinLength } from "class-validator";
 import { memoryStorage } from "multer";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
 import { BookingService, membershipStanding } from "./booking/booking.service";
 import { PrismaService } from "./prisma";
+import { mayaLabels } from "./maya/maya.lookup";
+import { mayaSandboxEnabled } from "./maya/maya.rules";
 import { StorageService } from "./storage";
 
 class BookDto {
@@ -24,11 +26,21 @@ class FoodDto {
   @IsIn(["breakfast", "lunch", "dinner", "snack"]) meal!: "breakfast" | "lunch" | "dinner" | "snack";
   @IsString() @MinLength(1) name!: string;
   @IsOptional() @IsString() notes?: string;
-  @IsOptional() @Type(() => Number) @IsInt() @Min(0) calories?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(10) @Max(5000) calories?: number;
+}
+
+const referencePattern = /^[A-Za-z0-9]{6,30}$/;
+const referenceMessage = "Transaction reference number must be 6 to 30 letters or numbers.";
+
+function trimReference({ value }: { value: unknown }) {
+  return typeof value === "string" ? value.trim() : value;
 }
 
 class ReferenceDto {
-  @IsString() reference!: string;
+  @Transform(trimReference)
+  @IsString()
+  @Matches(referencePattern, { message: referenceMessage })
+  reference!: string;
 }
 
 class RescheduleDto {
@@ -37,11 +49,23 @@ class RescheduleDto {
 
 class PurchaseDto {
   @IsString() planId!: string;
-  @IsString() reference!: string;
+  @Transform(trimReference)
+  @IsString()
+  @Matches(referencePattern, { message: referenceMessage })
+  reference!: string;
 }
 
+export const REFUND_REASONS = [
+  "I can no longer visit the gym",
+  "I chose the wrong package",
+  "Medical reason",
+  "The schedule does not work for me",
+  "Other",
+] as const;
+
 class RefundRequestDto {
-  @IsString() @MinLength(1) reason!: string;
+  @IsIn(REFUND_REASONS) reason!: (typeof REFUND_REASONS)[number];
+  @IsOptional() @IsString() detail?: string;
   @IsString() @MinLength(1) accountDetails!: string;
 }
 
@@ -90,12 +114,15 @@ export class MemberController {
       membership,
       announcements,
       sessionFeePhp: settings.sessionFeePhp,
+      paymentAccountName: settings.paymentAccountName,
       sessionQrUrl: this.storage.getPublicUrl(settings.qrStoragePath),
       membershipQrUrl: this.storage.getPublicUrl(settings.membershipQrPath),
       qrUrl: this.storage.getPublicUrl(settings.qrStoragePath),
       canBook: bookingGate === "active",
       bookingGate,
+      mayaEnabled: mayaSandboxEnabled(),
       refundRequest,
+      refundReasons: REFUND_REASONS,
       chosenTrainer: chosen
         ? {
             id: chosen.id,
@@ -109,9 +136,14 @@ export class MemberController {
   @Post("refund-requests")
   @Roles("member")
   async requestRefund(@CurrentUser() user: AuthUser, @Body() body: RefundRequestDto) {
-    const reason = body.reason.trim();
     const accountDetails = body.accountDetails.trim();
-    if (!reason || !accountDetails) throw new BadRequestException("Reason and refund account details are required");
+    if (!accountDetails) throw new BadRequestException("Refund account details are required");
+    let reason: string = body.reason;
+    if (body.reason === "Other") {
+      const detail = body.detail?.trim() || "";
+      if (!detail) throw new BadRequestException("Tell us a bit more about why you want a refund");
+      reason = `Other: ${detail.slice(0, 300)}`;
+    }
     const now = new Date();
     const memberships = await this.prisma.membership.findMany({
       where: { memberId: user.id },
@@ -165,7 +197,7 @@ export class MemberController {
     @Body() body: PurchaseDto,
   ) {
     if (!file) throw new BadRequestException("Payment proof is required");
-    if (!body.reference?.trim()) throw new BadRequestException("Transaction reference is required");
+    if (!body.reference?.trim()) throw new BadRequestException("Transaction reference number is required");
     const plan = await this.prisma.membershipPlan.findFirst({
       where: { id: body.planId, isActive: true },
     });
@@ -173,8 +205,17 @@ export class MemberController {
     const waiting = await this.prisma.membership.findFirst({
       where: { memberId: user.id, status: "pending" },
     });
-    if (waiting) throw new BadRequestException("You already have a membership payment waiting for review");
+    if (waiting && (waiting.proofStoragePath || waiting.planId !== body.planId)) {
+      throw new BadRequestException("You already have a membership payment waiting for review");
+    }
     const uploaded = await this.storage.uploadProof(file);
+    if (waiting) {
+      return this.prisma.membership.update({
+        where: { id: waiting.id },
+        data: { reference: body.reference.trim(), proofStoragePath: uploaded.path },
+        include: { plan: true },
+      });
+    }
     const now = new Date();
     return this.prisma.membership.create({
       data: {
@@ -269,10 +310,15 @@ export class MemberController {
       this.prisma.gymSettings.findUniqueOrThrow({ where: { id: "default" } }),
     ]);
     const fallback = this.storage.getPublicUrl(settings.qrStoragePath);
+    const labels = await mayaLabels(this.prisma, "payment", rows.flatMap((row) => row.payment ? [row.payment.id] : []));
+    const mayaEnabled = mayaSandboxEnabled();
     return rows.map((row) => ({
       ...row,
       sessionQrUrl: this.storage.getPublicUrl(row.trainer.paymentQrPath) || fallback,
+      paymentAccountName: settings.paymentAccountName,
       proofUrl: this.storage.getPublicUrl(row.payment?.proofStoragePath || null),
+      maya: row.payment ? labels.get(row.payment.id) || null : null,
+      mayaEnabled,
     }));
   }
 

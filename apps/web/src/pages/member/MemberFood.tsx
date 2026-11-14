@@ -48,9 +48,11 @@ export function MemberFood() {
 
   return (
     <div className="page-shell">
-      <PageHeader kicker="Nutrition" title="Food" description="Log what you eat. Your trainer can view this, and only you can change it." />
+      <PageHeader kicker="Nutrition" title="Diet Plan" description="This is your nutritional diet log. Your trainer can view it, including notes to the trainer, and only you can change it." />
       {err ? <div className="flash">{err}</div> : null}
+      <div className="section-grid two">
       <SectionCard title="Add a meal">
+        <div className="field-grid">
         <label className="field"><span>Date</span><input type="date" value={loggedOn} onChange={(e) => setLoggedOn(e.target.value)} /></label>
         <label className="field">
           <span>Meal</span>
@@ -58,13 +60,22 @@ export function MemberFood() {
             {MEALS.map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
         </label>
-        <label className="field"><span>Food</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <label className="field"><span>Notes</span><input value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
-        <label className="field"><span>Calories</span><input inputMode="numeric" value={calories} onChange={(e) => setCalories(e.target.value)} /></label>
+        <label className="field"><span>Food name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label className="field">
+          <span>Calories (kcal)</span>
+          <input inputMode="numeric" value={calories} onChange={(e) => setCalories(e.target.value)} />
+        </label>
+        <label className="field wide"><span>Notes to trainer</span><input value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+        </div>
         <button
           className="btn"
           onClick={async () => {
             setErr("");
+            const parsed = calories === "" ? undefined : Number(calories);
+            if (parsed !== undefined && (!Number.isInteger(parsed) || parsed < 10 || parsed > 5000)) {
+              setErr("Calories (kcal) must be a whole number from 10 to 5000.");
+              return;
+            }
             try {
               await api("/member/food", {
                 method: "POST",
@@ -73,7 +84,7 @@ export function MemberFood() {
                   meal,
                   name,
                   notes: notes || undefined,
-                  calories: calories === "" ? undefined : Number(calories),
+                  calories: parsed,
                 }),
               });
               setName("");
@@ -91,7 +102,9 @@ export function MemberFood() {
       <SectionCard title="Log">
         {!ready ? <SkeletonList rows={3} /> : groups.length === 0 ? (
           <EmptyState title="No meals yet" description="Add breakfast, lunch, dinner, or a snack." />
-        ) : groups.map(([day, items]) => (
+        ) : (
+          <div className="data-scroll">
+          {groups.map(([day, items]) => (
           <div key={day} style={{ marginBottom: 16 }}>
             <strong>{fmt(`${day}T00:00:00.000Z`, "MMMM d, yyyy")}</strong>
             <div className="list-stack">
@@ -102,7 +115,7 @@ export function MemberFood() {
                       <strong style={{ textTransform: "capitalize" }}>{item.meal}</strong>
                       <span>{item.name}</span>
                     </div>
-                    {item.notes ? <div className="muted">{item.notes}</div> : null}
+                    {item.notes ? <div className="muted">Notes to trainer: {item.notes}</div> : null}
                     {item.calories != null ? <div className="muted">{item.calories} kcal</div> : null}
                   </div>
                   <button
@@ -125,8 +138,11 @@ export function MemberFood() {
               ))}
             </div>
           </div>
-        ))}
+          ))}
+          </div>
+        )}
       </SectionCard>
+      </div>
     </div>
   );
 }

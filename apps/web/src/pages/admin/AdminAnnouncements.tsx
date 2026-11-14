@@ -17,9 +17,12 @@ export function AdminAnnouncements() {
   return (
     <div className="page-shell">
       <PageHeader title="Announcements" description="Published notes show on the member home." />
+      <div className="section-grid two">
       <SectionCard title="New announcement">
+        <div className="field-grid">
         <label className="field"><span>Title</span><input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-        <label className="field"><span>Body</span><textarea value={body} onChange={(e) => setBody(e.target.value)} /></label>
+        <label className="field wide"><span>Body</span><textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} /></label>
+        </div>
         <button className="btn" onClick={() => confirmAction({
           title: "Publish announcement",
           message: "Are you sure you want to publish this announcement?",
@@ -36,6 +39,7 @@ export function AdminAnnouncements() {
         {!ready ? <SkeletonList rows={3} /> : rows.length === 0 ? (
           <EmptyState title="No announcements" description="Write the first note for members." />
         ) : (
+          <div className="data-scroll">
           <div className="list-stack">
             {rows.map((a) => (
               <article className="list-row" key={a.id} style={{ alignItems: "flex-start" }}>
@@ -47,8 +51,10 @@ export function AdminAnnouncements() {
               </article>
             ))}
           </div>
+          </div>
         )}
       </SectionCard>
+      </div>
     </div>
   );
 }

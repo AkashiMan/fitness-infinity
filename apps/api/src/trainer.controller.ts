@@ -7,6 +7,7 @@ import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
 import { BookingService, membershipStanding } from "./booking/booking.service";
 import { blockedSlots, PrismaService, weeklyHours as weeklyHourRows } from "./prisma";
+import { mayaLabels } from "./maya/maya.lookup";
 import { StorageService } from "./storage";
 
 class WeeklyDayDto {
@@ -296,9 +297,15 @@ export class TrainerController {
       include: { member: true, payment: { include: { refund: true } } },
       orderBy: { startsAt: "desc" },
     });
+    const labels = await mayaLabels(
+      this.prisma,
+      "payment",
+      rows.flatMap((row) => (row.payment ? [row.payment.id] : [])),
+    );
     return rows.map((row) => ({
       ...row,
       proofUrl: this.storage.getPublicUrl((row.payment as unknown as { proofStoragePath?: string | null } | null)?.proofStoragePath || null),
+      maya: row.payment ? labels.get(row.payment.id) || null : null,
     }));
   }
 

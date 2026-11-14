@@ -1,13 +1,27 @@
 import { useEffect, useState } from "react";
 import { api, php, readCache } from "../../lib/api";
-import { EmptyState, PageHeader, SectionCard, SkeletonList, StatusChip, useConfirm } from "../../components/ui";
+import { EmptyState, Modal, PageHeader, SkeletonList, StatusChip, useConfirm } from "../../components/ui";
 
 const empty = { id: "", name: "", description: "", benefits: "", durationDays: "30", pricePhp: "1500", isActive: true };
+
+function snapshot(value: typeof empty) {
+  return JSON.stringify(value);
+}
+
+function CheckIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="m5 12 5 5L20 7" />
+    </svg>
+  );
+}
 
 export function AdminPackages() {
   const [plans, setPlans] = useState<any[]>(() => readCache<any[]>("/admin/plans") ?? []);
   const [ready, setReady] = useState(() => readCache("/admin/plans") !== undefined);
   const [form, setForm] = useState(empty);
+  const [baseline, setBaseline] = useState(snapshot(empty));
+  const [open, setOpen] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const confirmAction = useConfirm();
@@ -18,6 +32,12 @@ export function AdminPackages() {
   }
   useEffect(() => { load().catch((e) => { setErr(e.message); setReady(true); }); }, []);
 
+  function openForm(next: typeof empty) {
+    setForm(next);
+    setBaseline(snapshot(next));
+    setOpen(true);
+  }
+
   function save() {
     confirmAction({
       title: "Save package",
@@ -26,7 +46,8 @@ export function AdminPackages() {
       tone: "primary",
       success: "Package saved",
       run: async () => {
-        setErr(""); setMsg("");
+        setErr("");
+        setMsg("");
         const payload = {
           name: form.name,
           description: form.description,
@@ -41,7 +62,9 @@ export function AdminPackages() {
           } else {
             await api("/admin/plans", { method: "POST", body: JSON.stringify(payload) });
           }
+          setOpen(false);
           setForm(empty);
+          setBaseline(snapshot(empty));
           setMsg("Package saved");
           await load();
         } catch (e) {
@@ -55,51 +78,75 @@ export function AdminPackages() {
 
   return (
     <div className="page-shell">
-      <PageHeader title="Membership packages" description="Set the name, price, length, and benefits members see before they submit a payment." />
+      <PageHeader
+        title="Membership packages"
+        description="Set the name, price, length, and benefits members see before they submit a payment."
+        actions={<button className="btn" type="button" onClick={() => openForm(empty)}>New package</button>}
+      />
       {err ? <div className="flash">{err}</div> : null}
       {msg ? <div className="okmsg">{msg}</div> : null}
-      <SectionCard title={form.id ? "Edit package" : "New package"}>
-        <label className="field"><span>Name</span><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-        <label className="field"><span>Description</span><input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
-        <label className="field"><span>Benefits, one per line</span><textarea value={form.benefits} onChange={(e) => setForm({ ...form, benefits: e.target.value })} rows={4} /></label>
-        <div className="row">
-          <label className="field"><span>Days</span><input type="number" value={form.durationDays} onChange={(e) => setForm({ ...form, durationDays: e.target.value })} /></label>
-          <label className="field"><span>Price PHP</span><input type="number" value={form.pricePhp} onChange={(e) => setForm({ ...form, pricePhp: e.target.value })} /></label>
-        </div>
-        <label className="field"><span>Active</span><input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} /></label>
-        <div className="row">
-          <button className="btn" onClick={save}>Save package</button>
-          {form.id ? <button className="btn secondary" onClick={() => setForm(empty)}>Clear</button> : null}
-        </div>
-      </SectionCard>
-      <SectionCard title="Catalog">
-        {!ready ? <SkeletonList rows={3} /> : plans.length === 0 ? (
-          <EmptyState title="No packages" description="Create a package and members can pay for it." />
-        ) : (
-          <div className="list-stack">
-            {plans.map((plan) => (
-              <div className="list-row" key={plan.id}>
-                <div>
-                  <strong>{plan.name}</strong>
-                  <div className="muted">{plan.durationDays} days · {php(plan.pricePhp)} · {(plan.benefits || []).join(", ") || "No benefits listed"}</div>
-                </div>
-                <div className="row">
-                  <StatusChip status={plan.isActive ? "active" : "cancelled"} />
-                  <button className="btn secondary" onClick={() => setForm({
-                    id: plan.id,
-                    name: plan.name,
-                    description: plan.description || "",
-                    benefits: (plan.benefits || []).join("\n"),
-                    durationDays: String(plan.durationDays),
-                    pricePhp: String(plan.pricePhp),
-                    isActive: plan.isActive,
-                  })}>Edit</button>
-                </div>
+      {!ready ? <SkeletonList rows={3} /> : plans.length === 0 ? (
+        <EmptyState
+          title="No packages"
+          description="Create a package and members can pay for it."
+          action={<button className="btn" type="button" onClick={() => openForm(empty)}>New package</button>}
+        />
+      ) : (
+        <div className="plan-grid">
+          {plans.map((plan) => (
+            <article className={`plan-card${plan.isActive ? "" : " is-off"}`} key={plan.id}>
+              <div className="section-head">
+                <h2>{plan.name}</h2>
+                <StatusChip status={plan.isActive ? "active" : "inactive"} />
               </div>
-            ))}
-          </div>
+              <div className="plan-price">{php(plan.pricePhp)}</div>
+              <div className="muted">/ {plan.durationDays} days</div>
+              <ul className="plan-benefits">
+                {plan.benefits?.length ? plan.benefits.map((benefit: string) => (
+                  <li key={benefit}><CheckIcon />{benefit}</li>
+                )) : <li>No benefits listed</li>}
+              </ul>
+              <button
+                className="btn secondary"
+                type="button"
+                onClick={() => openForm({
+                  id: plan.id,
+                  name: plan.name,
+                  description: plan.description || "",
+                  benefits: (plan.benefits || []).join("\n"),
+                  durationDays: String(plan.durationDays),
+                  pricePhp: String(plan.pricePhp),
+                  isActive: plan.isActive,
+                })}
+              >
+                Edit
+              </button>
+            </article>
+          ))}
+        </div>
+      )}
+      <Modal
+        open={open}
+        size="md"
+        title={form.id ? "Edit package" : "New package"}
+        dirty={snapshot(form) !== baseline}
+        onClose={() => setOpen(false)}
+        footer={(requestClose) => (
+          <>
+            <button className="btn quiet" type="button" onClick={requestClose}>Cancel</button>
+            <button className="btn" type="button" onClick={save}>Save package</button>
+          </>
         )}
-      </SectionCard>
+      >
+        <div className="field-grid">
+        <label className="field"><span>Name</span><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+        <label className="field wide"><span>Description</span><input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+        <label className="field wide"><span>Benefits, one per line</span><textarea rows={3} value={form.benefits} onChange={(e) => setForm({ ...form, benefits: e.target.value })} /></label>
+        <label className="field"><span>Days</span><input type="number" value={form.durationDays} onChange={(e) => setForm({ ...form, durationDays: e.target.value })} /></label>
+        <label className="field"><span>Price PHP</span><input type="number" value={form.pricePhp} onChange={(e) => setForm({ ...form, pricePhp: e.target.value })} /></label>
+        <label className="field"><span>Active</span><input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} /></label>
+        </div>
+      </Modal>
     </div>
   );
 }

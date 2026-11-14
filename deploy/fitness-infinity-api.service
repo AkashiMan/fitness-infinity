@@ -1,0 +1,14 @@
+[Unit]
+Description=Fitness Infinity API
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/fitness-infinity/apps/api
+EnvironmentFile=/opt/fitness-infinity/.env
+ExecStart=/usr/bin/node dist/main.js
+Restart=on-failure
+User=fitness
+
+[Install]
+WantedBy=multi-user.target
