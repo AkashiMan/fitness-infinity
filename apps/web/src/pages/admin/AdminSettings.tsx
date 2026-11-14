@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, php, readCache } from "../../lib/api";
-import { EmptyState, PageHeader, SectionCard, SkeletonText, useConfirm } from "../../components/ui";
+import { PageHeader, QrImage, SectionCard, SkeletonText, useConfirm } from "../../components/ui";
 
 export function AdminSettings() {
   const cached = readCache<any>("/admin/settings");
@@ -11,6 +11,7 @@ export function AdminSettings() {
   const [sessionQr, setSessionQr] = useState<string | null>(cached?.sessionQrUrl ?? null);
   const [membershipQr, setMembershipQr] = useState<string | null>(cached?.membershipQrUrl ?? null);
   const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
   const confirmAction = useConfirm();
 
   async function load() {
@@ -25,26 +26,39 @@ export function AdminSettings() {
   useEffect(() => { load().catch(() => setReady(true)); }, []);
 
   async function upload(path: string, file: File, which: "session" | "membership") {
-    const body = new FormData();
-    body.append("file", file);
-    const json = await api<any>(path, { method: "POST", body });
-    if (which === "session") setSessionQr(json.sessionQrUrl || json.qrUrl);
-    else setMembershipQr(json.membershipQrUrl);
-    setMsg("QR uploaded");
+    setErr("");
+    setMsg("");
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const json = await api<any>(path, { method: "POST", body });
+      const url = which === "session" ? json.sessionQrUrl || json.qrUrl : json.membershipQrUrl;
+      if (!url) {
+        setErr("The QR image has no public address. Check the storage bucket.");
+        return;
+      }
+      if (which === "session") setSessionQr(url);
+      else setMembershipQr(url);
+      setMsg("QR uploaded");
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Could not upload the QR image");
+    }
   }
 
   return (
     <div className="page-shell">
       <PageHeader title="Payment settings" description="Membership QR is for packages. Session QR is the fallback when a trainer has not uploaded their own." />
+      {err ? <div className="flash">{err}</div> : null}
       {msg ? <div className="okmsg">{msg}</div> : null}
+      <div className="section-grid two">
       <SectionCard title="Session fee and refunds">
         {!ready ? <SkeletonText lines={4} /> : (
         <>
-        <p className="muted">Current session fee {php(fee)}. A cancellation at least {hours} hours before the start is refunded in full. A no-show refunds {percent}%.</p>
-        <div className="row">
-          <label className="field"><span>Session fee PHP</span><input type="number" value={fee} onChange={(e) => setFee(e.target.value)} /></label>
-          <label className="field"><span>Refund hours</span><input type="number" value={hours} onChange={(e) => setHours(e.target.value)} /></label>
-          <label className="field"><span>No-show percent</span><input type="number" value={percent} onChange={(e) => setPercent(e.target.value)} /></label>
+        <p className="muted">Session fee (per 1-hour booking) is {php(fee)}. Cancel at least {hours} hours before the start and the member is owed the full fee. A no-show means the member is owed {percent}% of the fee.</p>
+        <div className="field-grid">
+          <label className="field"><span>Session fee (per 1-hour booking)</span><input type="number" value={fee} onChange={(e) => setFee(e.target.value)} /></label>
+          <label className="field"><span>Hours before start for a full refund</span><input type="number" value={hours} onChange={(e) => setHours(e.target.value)} /></label>
+          <label className="field"><span>No-show refund percent</span><input type="number" value={percent} onChange={(e) => setPercent(e.target.value)} /></label>
         </div>
         <button className="btn" onClick={() => confirmAction({
           title: "Save settings",
@@ -67,14 +81,17 @@ export function AdminSettings() {
         </>
         )}
       </SectionCard>
+      <div className="qr-stack">
       <SectionCard title="Membership QR">
-        {!ready ? <SkeletonText lines={3} /> : membershipQr ? <img className="qr" src={membershipQr} alt="Membership QR" /> : <EmptyState title="No membership QR" description="Members scan this when they buy a package." />}
+        {!ready ? <SkeletonText lines={3} /> : <QrImage src={membershipQr} alt="Membership QR" empty="Upload your gym's real payment QR" />}
         <input type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (file) upload("/admin/settings/membership-qr", file, "membership"); }} />
       </SectionCard>
       <SectionCard title="Session QR">
-        {!ready ? <SkeletonText lines={3} /> : sessionQr ? <img className="qr" src={sessionQr} alt="Session QR" /> : <EmptyState title="No session QR" description="Used when the trainer has not uploaded a personal QR." />}
+        {!ready ? <SkeletonText lines={3} /> : <QrImage src={sessionQr} alt="Session QR" empty="Upload your gym's real payment QR" />}
         <input type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (file) upload("/admin/settings/qr", file, "session"); }} />
       </SectionCard>
+      </div>
+      </div>
     </div>
   );
 }

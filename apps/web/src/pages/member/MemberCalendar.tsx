@@ -113,7 +113,7 @@ export function MemberCalendar() {
       <PageHeader
         kicker="Schedule"
         title="Calendar"
-        description={overview ? `Times are Asia/Manila. Session fee ${php(overview.sessionFeePhp)}.` : "Times are Asia/Manila."}
+        description={overview ? `Times are Asia/Manila. Session fee (per 1-hour booking) ${php(overview.sessionFeePhp)}.` : "Times are Asia/Manila."}
         actions={
           gate === "active" && trainer ? (
             <>
@@ -191,7 +191,9 @@ export function MemberCalendar() {
               </div>
               {time ? (
                 <div style={{ marginTop: 16 }}>
+                  <div className="field-grid">
                   <label className="field"><span>Purpose</span><input value={purpose} onChange={(e) => setPurpose(e.target.value)} /></label>
+                  </div>
                   <button className="btn" onClick={book}>Book this time</button>
                 </div>
               ) : null}

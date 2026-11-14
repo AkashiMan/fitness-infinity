@@ -12,8 +12,8 @@ export function AdminReports() {
       {err ? <div className="flash">{err}</div> : null}
       {!r ? <SkeletonStats count={4} /> : (
       <div className="stat-grid">
-        <StatTile label="Verified payments" value={r.verifiedPayments} hint="Confirmed transfers" />
-        <StatTile label="Revenue" value={php(r.revenuePhp)} hint="Verified session fees" />
+        <StatTile label="Verified payments" value={r.verifiedPayments} hint="Sessions and memberships" />
+        <StatTile label="Revenue" value={php(r.revenuePhp)} hint="Memberships and session fees, after refunds sent" />
         <StatTile label="Refunds queued" value={php(r.refundsQueuedPhp)} hint="Still to send" />
         <StatTile label="Refunds sent" value={php(r.refundsSentPhp)} hint="Marked complete" />
       </div>

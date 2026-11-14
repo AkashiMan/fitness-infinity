@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, php, readCache } from "../../lib/api";
+import { api, php, readCache, referenceError } from "../../lib/api";
 import { fmt } from "../../lib/time";
-import { PageHeader, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, useConfirm } from "../../components/ui";
+import { PageHeader, QrImage, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, useConfirm } from "../../components/ui";
 
 export function MemberBookings() {
   const [rows, setRows] = useState<any[]>(() => readCache<any[]>("/member/appointments") ?? []);
@@ -11,6 +11,7 @@ export function MemberBookings() {
   const [slots, setSlots] = useState<Record<string, any[]>>({});
   const [moving, setMoving] = useState<string | null>(null);
   const [err, setErr] = useState("");
+  const [mayaBusy, setMayaBusy] = useState("");
   const confirmAction = useConfirm();
   const [loaded, setLoaded] = useState(() => readCache("/member/appointments") !== undefined);
 
@@ -31,7 +32,7 @@ export function MemberBookings() {
       <PageHeader
         kicker="Sessions"
         title="My bookings"
-        description="Send the transfer reference and proof while the hold is open. The trainer reviews that session payment. You can move a future session to another open slot."
+        description="Send the transaction reference number and proof while the hold is open. The trainer reviews that session payment. You can move a future session to another open slot."
       />
       {err ? <div className="flash">{err}</div> : null}
       {!loaded ? <SkeletonStats count={3} /> : (
@@ -67,23 +68,46 @@ export function MemberBookings() {
               <ul className="price-benefits">
                 <li>Goal {a.memberGoal}</li>
                 <li>Payment {a.payment?.status || "none"}</li>
-                {a.payment?.reference ? <li>Ref {a.payment.reference}</li> : null}
-                {a.payment?.refund ? <li>Refund {php(a.payment.refund.amountPhp)} {a.payment.refund.status}</li> : null}
+                {a.payment?.reference ? <li>Transaction reference number {a.payment.reference}</li> : null}
+                {a.payment?.refund ? <li>Owed to you: {php(a.payment.refund.amountPhp)}. Status: {a.payment.refund.status}. {a.payment.refund.reason || ""}</li> : null}
               </ul>
               {a.status === "awaiting_payment" ? (
                 <>
-                  {a.sessionQrUrl ? <img className="qr" src={a.sessionQrUrl} alt="Session payment QR" /> : <p className="muted">No session QR uploaded yet.</p>}
+                  {a.mayaEnabled ? (
+                    <button className="btn" disabled={mayaBusy === a.id} onClick={async () => {
+                      setErr("");
+                      setMayaBusy(a.id);
+                      try {
+                        const result = await api<{ redirectUrl: string }>(`/member/appointments/${a.id}/maya`, { method: "POST" });
+                        const page = new URL(result.redirectUrl);
+                        if (page.protocol !== "https:" || !["payments-web-sandbox.paymaya.com", "payments-web-sandbox.maya.ph"].includes(page.hostname)) {
+                          throw new Error("Maya sandbox did not return a hosted payment page");
+                        }
+                        window.location.assign(page.toString());
+                      } catch (e) {
+                        setErr(e instanceof Error ? e.message : "Could not start Maya");
+                        setMayaBusy("");
+                      }
+                    }}>Pay with Maya</button>
+                  ) : null}
+                  <QrImage src={a.sessionQrUrl} alt="Session payment QR" empty="Upload your gym's real payment QR" />
+                  {a.paymentAccountName ? <p>Account name: {a.paymentAccountName}</p> : null}
+                  <div className="field-grid">
                   <label className="field">
-                    <span>Transaction reference</span>
+                    <span>Transaction reference number</span>
                     <input value={refs[a.id] || ""} onChange={(e) => setRefs({ ...refs, [a.id]: e.target.value })} />
+                    <span className="field-help">Found in your GCash/bank transfer receipt.</span>
                   </label>
                   <label className="field">
                     <span>Payment proof</span>
                     <input type="file" accept="image/*" onChange={(e) => setFiles({ ...files, [a.id]: e.target.files?.[0] || null })} />
                   </label>
+                  </div>
                   <button className="btn secondary" onClick={() => {
                     const proof = files[a.id];
                     if (!proof) { setErr("Payment proof is required"); return; }
+                    const invalid = referenceError(refs[a.id] || "");
+                    if (invalid) { setErr(invalid); return; }
                     confirmAction({
                       title: "Submit payment",
                       message: "Are you sure you want to submit this payment?",
@@ -93,7 +117,7 @@ export function MemberBookings() {
                       run: async () => {
                         try {
                           const body = new FormData();
-                          body.append("reference", refs[a.id] || "");
+                          body.append("reference", (refs[a.id] || "").trim());
                           body.append("file", proof);
                           await api(`/member/appointments/${a.id}/reference`, { method: "POST", body });
                           setErr("");

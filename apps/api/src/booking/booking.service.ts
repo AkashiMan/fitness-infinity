@@ -6,7 +6,7 @@ import {
 } from "@prisma/client";
 import { blockedSlots, PrismaService, weeklyHours as weeklyHourRows } from "../prisma";
 
-const HOLD_MS = 15 * 60 * 1000;
+export const HOLD_MS = 15 * 60 * 1000;
 const SESSION_MINUTES = 60;
 const MANILA_MS = 8 * 60 * 60 * 1000;
 
@@ -326,7 +326,10 @@ export class BookingService {
     if (appt.status !== "awaiting_payment") {
       throw new BadRequestException("This booking is not awaiting a payment reference");
     }
-    if (!reference.trim()) throw new BadRequestException("Transaction reference is required");
+    const trimmed = reference.trim();
+    if (!/^[A-Za-z0-9]{6,30}$/.test(trimmed)) {
+      throw new BadRequestException("Transaction reference number must be 6 to 30 letters or numbers.");
+    }
     if (!proofPath) throw new BadRequestException("Payment proof is required");
 
     return this.prisma.appointment.update({
@@ -336,7 +339,7 @@ export class BookingService {
         payment: {
           update: {
             status: "verifying",
-            reference: reference.trim(),
+            reference: trimmed,
             proofStoragePath: proofPath,
           },
         },

@@ -155,8 +155,10 @@ describe("BookingService rules", () => {
   });
 
   it("skips a blocked start when listing slots", async () => {
-    const from = new Date("2026-11-05T00:00:00.000Z");
-    const to = new Date("2026-11-05T02:00:00.000Z");
+    const from = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    from.setUTCMinutes(0, 0, 0);
+    const to = new Date(from.getTime() + 2 * 60 * 60 * 1000);
+    const openStart = new Date(from.getTime() + 60 * 60 * 1000);
     prisma.trainerAvailability.findMany.mockResolvedValue([
       { startsAt: from, endsAt: to },
     ]);
@@ -164,7 +166,7 @@ describe("BookingService rules", () => {
     const slots = await service.listSlots("t", from, to);
     expect(slots).toEqual([
       {
-        startsAt: new Date("2026-11-05T01:00:00.000Z").toISOString(),
+        startsAt: openStart.toISOString(),
         endsAt: to.toISOString(),
       },
     ]);

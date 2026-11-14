@@ -40,6 +40,7 @@ export function TrainerAppointments() {
         ) : rows.length === 0 ? (
           <EmptyState title="No appointments" description="Member bookings assigned to you will appear here." />
         ) : (
+          <div className="data-scroll">
           <div className="list-stack">
             {rows.map((a) => (
               <article className="list-row session-card" key={a.id}>
@@ -49,8 +50,8 @@ export function TrainerAppointments() {
                     <StatusChip status={a.status} />
                   </div>
                   <p className="muted">{a.member.fullName || a.member.email} · {a.purpose} · goal {a.memberGoal}</p>
-                  <p className="muted">Payment {a.payment?.status} · {php(a.payment?.amountPhp || 0)}{a.payment?.reference ? ` · ref ${a.payment.reference}` : ""}</p>
-                  {a.proofUrl ? <p><a href={a.proofUrl} target="_blank" rel="noreferrer">Open payment proof</a></p> : null}
+                  <p className="muted">Payment {a.payment?.status} · {php(a.payment?.amountPhp || 0)}{a.payment?.reference ? ` · Transaction reference number ${a.payment.reference}` : ""}</p>
+                  {a.maya?.status === "paid" ? <p className="muted">Paid with Maya · {a.maya.requestReference}. No proof photo.</p> : a.proofUrl ? <p><a href={a.proofUrl} target="_blank" rel="noreferrer">Open payment proof</a></p> : null}
                   <div className="row">
                     {a.status === "verifying" ? (
                       <>
@@ -90,7 +91,7 @@ export function TrainerAppointments() {
                           tone: "danger",
                           success: "No-show recorded",
                           run: () => act(`/trainer/appointments/${a.id}/no-show`),
-                        })}>No-show refund</button>
+                        })}>Mark no-show</button>
                       </>
                     ) : null}
                     {!["completed", "cancelled", "expired", "no_show"].includes(a.status) ? (
@@ -107,6 +108,7 @@ export function TrainerAppointments() {
                 </div>
               </article>
             ))}
+          </div>
           </div>
         )}
       </SectionCard>

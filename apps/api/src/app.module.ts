@@ -7,12 +7,16 @@ import { RolesGuard } from "./auth/roles.guard";
 import { BookingService } from "./booking/booking.service";
 import { PrismaService } from "./prisma";
 import { StorageService } from "./storage";
-import { ThemeController } from "./theme.controller";
 import { MeController } from "./me.controller";
+import { RegisterController } from "./register.controller";
 import { AdminController } from "./admin.controller";
 import { MemberController } from "./member.controller";
 import { TrainerController } from "./trainer.controller";
+import { AdminSiteController, PublicSiteController } from "./site.controller";
 import { CronService } from "./cron.service";
+import { HealthController } from "./health.controller";
+import { MayaController } from "./maya/maya.controller";
+import { MayaService } from "./maya/maya.service";
 
 @Module({
   imports: [
@@ -20,16 +24,21 @@ import { CronService } from "./cron.service";
     ScheduleModule.forRoot(),
   ],
   controllers: [
-    ThemeController,
     MeController,
+    RegisterController,
     AdminController,
     MemberController,
     TrainerController,
+    PublicSiteController,
+    AdminSiteController,
+    HealthController,
+    MayaController,
   ],
   providers: [
     PrismaService,
     StorageService,
     BookingService,
+    MayaService,
     CronService,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },

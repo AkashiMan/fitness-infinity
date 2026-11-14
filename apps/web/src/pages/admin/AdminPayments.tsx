@@ -17,7 +17,8 @@ export function AdminPayments() {
   }
   useEffect(() => { load().catch((e) => { setErr(e.message); setReady(true); }); }, []);
 
-  const waiting = memberships.filter((row) => row.status === "pending");
+  const waiting = memberships.filter((row) => row.status === "pending" && row.proofStoragePath && !(row.maya && ["pending", "paid"].includes(row.maya.status)));
+  const paidMaya = memberships.filter((row) => row.maya?.status === "paid");
   const refunds = [
     ...payments.filter((row) => row.refund).map((row) => ({
       id: row.refund.id,
@@ -38,25 +39,26 @@ export function AdminPayments() {
   ].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 
   return (
-    <div className="page-shell">
+    <div className="page-shell page-fill">
       <PageHeader
         title="Payments and refunds"
-        description="Review membership package payments. Session payments are reviewed by the trainer. Mark a queued refund as sent once the gym has paid it."
+        description="Maya membership payments start on their own. Proof photos still wait here. Session payments are reviewed by the trainer."
       />
       {err ? <div className="flash">{err}</div> : null}
       <SectionCard title="Membership payments">
         {!ready ? <SkeletonTable rows={4} cols={5} /> : waiting.length === 0 ? (
-          <EmptyState title="Nothing to review" description="Members submit a reference and proof from Packages." />
+          <EmptyState title="Nothing to review" description="Members submit a transaction reference number and proof from Packages." />
         ) : (
+          <div className="data-scroll">
           <table>
-            <thead><tr><th>Member</th><th>Package</th><th>Reference</th><th>Proof</th><th></th></tr></thead>
+            <thead><tr><th>Member</th><th>Package</th><th>Transaction reference number</th><th>Proof</th><th></th></tr></thead>
             <tbody>
               {waiting.map((row) => (
                 <tr key={row.id}>
                   <td>{row.member.fullName || row.member.email}</td>
                   <td>{row.plan.name} · {php(row.plan.pricePhp)}</td>
                   <td>{row.reference || "—"}</td>
-                  <td>{row.proofUrl ? <a href={row.proofUrl} target="_blank" rel="noreferrer">Open proof</a> : "—"}</td>
+                  <td>{row.proofUrl ? <a href={row.proofUrl} target="_blank" rel="noreferrer">Open proof</a> : row.maya ? "Maya" : "—"}</td>
                   <td className="row">
                     <button className="btn success" onClick={() => confirmAction({
                       title: "Approve payment",
@@ -83,18 +85,39 @@ export function AdminPayments() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </SectionCard>
+      {paidMaya.length > 0 ? (
+        <SectionCard title="Paid with Maya">
+          <div className="data-scroll">
+            <table>
+              <thead><tr><th>Member</th><th>Package</th><th>Transaction reference number</th><th>Proof</th></tr></thead>
+              <tbody>
+                {paidMaya.map((row) => (
+                  <tr key={row.id}>
+                    <td>{row.member.fullName || row.member.email}</td>
+                    <td>{row.plan.name} · {php(row.plan.pricePhp)}</td>
+                    <td>{row.maya.requestReference}</td>
+                    <td>—</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </SectionCard>
+      ) : null}
       <SectionCard title="Refunds">
         {!ready ? <SkeletonList rows={3} /> : refunds.length === 0 ? (
           <EmptyState title="No refunds" description="Refunded packages, cancelled sessions, and no-shows that qualify will queue a refund here." />
         ) : (
+          <div className="data-scroll">
           <div className="list-stack">
             {refunds.map((row) => (
               <div className="list-row" key={row.id}>
                 <div>
-                  <strong>{row.name}</strong>
-                  <div className="muted">{php(row.amountPhp)} · {row.reason}</div>
+                  <strong>Owed to {row.name}</strong>
+                  <div className="muted">{php(row.amountPhp)} · Why: {row.reason}</div>
                 </div>
                 <div className="row">
                   <StatusChip status={row.status} />
@@ -111,6 +134,7 @@ export function AdminPayments() {
                 </div>
               </div>
             ))}
+          </div>
           </div>
         )}
       </SectionCard>

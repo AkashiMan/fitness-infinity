@@ -1,24 +1,29 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
   Post,
   Query,
   BadRequestException,
+  NotFoundException,
   UploadedFile,
   UseInterceptors,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
-import { Role } from "@prisma/client";
+import { Prisma, Role } from "@prisma/client";
 import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Max, Min } from "class-validator";
 import { memoryStorage } from "multer";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
 import { BookingService } from "./booking/booking.service";
+import { MayaService } from "./maya/maya.service";
 import { PrismaService } from "./prisma";
+import { mayaLabels } from "./maya/maya.lookup";
 import { StorageService } from "./storage";
+import { clearSiteCache } from "./site.controller";
 
 class PlanDto {
   @IsString() name!: string;
@@ -61,6 +66,7 @@ export class AdminController {
     private readonly prisma: PrismaService,
     private readonly booking: BookingService,
     private readonly storage: StorageService,
+    private readonly maya: MayaService,
   ) {}
 
   @Get("dashboard")
@@ -68,10 +74,12 @@ export class AdminController {
     const [members, trainers, verifying, queuedRefunds, pendingPreview, refundRequests] = await Promise.all([
       this.prisma.profile.count({ where: { role: "member" } }),
       this.prisma.trainer.count({ where: { isActive: true } }),
-      this.prisma.membership.count({ where: { status: "pending" } }),
+      this.prisma.membership.count({
+        where: { status: "pending", proofStoragePath: { not: null }, mayaCheckouts: { none: { status: { in: ["pending", "paid"] } } } },
+      }),
       this.prisma.refund.count({ where: { status: "queued" } }),
       this.prisma.membership.findMany({
-        where: { status: "pending" },
+        where: { status: "pending", proofStoragePath: { not: null }, mayaCheckouts: { none: { status: { in: ["pending", "paid"] } } } },
         orderBy: { createdAt: "desc" },
         take: 6,
         include: { plan: true, member: true },
@@ -99,8 +107,49 @@ export class AdminController {
     return this.prisma.profile.findMany({
       where: { role: { in: ["member", "trainer", "admin"] } },
       orderBy: { createdAt: "desc" },
-      include: { memberships: { include: { plan: true }, orderBy: { endsAt: "desc" }, take: 1 } },
+      include: {
+        memberships: { include: { plan: true }, orderBy: { endsAt: "desc" }, take: 1 },
+        refundRequests: {
+          where: { status: "pending" },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          include: { membership: { include: { plan: true } } },
+        },
+      },
     });
+  }
+
+  @Delete("members/:id")
+  async removeMember(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    if (user.id === id) throw new BadRequestException("You cannot delete your own account");
+    const profile = await this.prisma.profile.findUnique({
+      where: { id },
+      include: { trainer: { select: { id: true } } },
+    });
+    if (!profile) throw new NotFoundException("That account was not found");
+    const announcements = await this.prisma.announcement.count({ where: { createdById: id } });
+    if (announcements > 0) {
+      throw new BadRequestException("This account cannot be deleted because they created an announcement.");
+    }
+    if (profile.trainer) {
+      const sessions = await this.prisma.appointment.count({ where: { trainerId: profile.trainer.id } });
+      if (sessions > 0) {
+        throw new BadRequestException("This account cannot be deleted because this trainer still has appointments.");
+      }
+    }
+    await this.storage.deleteAuthUser(id);
+    try {
+      await this.prisma.profile.delete({ where: { id } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+        return { ok: true };
+      }
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
+        throw new BadRequestException("This account cannot be deleted because other records still use it.");
+      }
+      throw error;
+    }
+    return { ok: true };
   }
 
   @Patch("users/:id/role")
@@ -117,15 +166,17 @@ export class AdminController {
   }
 
   @Patch("trainers/:id")
-  patchTrainer(
+  async patchTrainer(
     @Param("id") id: string,
-    @Body() body: { bio?: string; isActive?: boolean },
+    @Body() body: { bio?: string; isActive?: boolean; showOnWebsite?: boolean },
   ) {
-    return this.prisma.trainer.update({
+    const row = await this.prisma.trainer.update({
       where: { id },
-      data: { bio: body.bio, isActive: body.isActive },
+      data: { bio: body.bio, isActive: body.isActive, showOnWebsite: body.showOnWebsite },
       include: { profile: true },
     });
+    clearSiteCache();
+    return row;
   }
 
   @Get("plans")
@@ -187,13 +238,16 @@ export class AdminController {
 
   @Get("memberships")
   async memberships() {
+    await this.maya.syncPending();
     const rows = await this.prisma.membership.findMany({
       include: { plan: true, member: true, refund: true },
       orderBy: { createdAt: "desc" },
     });
+    const labels = await mayaLabels(this.prisma, "membership", rows.map((row) => row.id));
     return rows.map((row) => ({
       ...row,
       proofUrl: this.storage.getPublicUrl(row.proofStoragePath),
+      maya: labels.get(row.id) || null,
     }));
   }
 
@@ -201,6 +255,7 @@ export class AdminController {
   async verifyMembership(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     const row = await this.prisma.membership.findUnique({ where: { id }, include: { plan: true } });
     if (!row || row.status !== "pending") throw new BadRequestException("Only a pending membership payment can be verified");
+    await this.assertStaffCanReviewMembership(id);
     const startsAt = new Date();
     const endsAt = new Date(startsAt.getTime() + row.plan.durationDays * 24 * 60 * 60 * 1000);
     await this.prisma.membership.updateMany({
@@ -218,6 +273,7 @@ export class AdminController {
   async rejectMembership(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: RejectDto) {
     const row = await this.prisma.membership.findUnique({ where: { id } });
     if (!row || row.status !== "pending") throw new BadRequestException("Only a pending membership payment can be rejected");
+    await this.assertStaffCanReviewMembership(id);
     return this.prisma.membership.update({
       where: { id },
       data: {
@@ -244,31 +300,13 @@ export class AdminController {
   }
 
   @Post("memberships/:id/refund")
-  async refundMembership(@Param("id") id: string) {
-    const row = await this.prisma.membership.findUnique({
-      where: { id },
-      include: { plan: true, refund: true },
+  async refundMembership(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    const request = await this.prisma.refundRequest.findFirst({
+      where: { membershipId: id, status: "pending" },
+      orderBy: { createdAt: "desc" },
     });
-    if (!row || !["active", "pending"].includes(row.status)) {
-      throw new BadRequestException("This membership cannot be refunded");
-    }
-    if (row.refund) {
-      throw new BadRequestException("This membership already has a refund");
-    }
-    const [, refund] = await this.prisma.$transaction([
-      this.prisma.membership.update({
-        where: { id },
-        data: { status: "cancelled" },
-      }),
-      this.prisma.refund.create({
-        data: {
-          membershipId: id,
-          amountPhp: row.plan.pricePhp,
-          reason: `Membership refund · ${row.plan.name}`,
-        },
-      }),
-    ]);
-    return refund;
+    if (!request) throw new BadRequestException("This member has not requested a refund");
+    return this.approveRefundRequest(user, request.id);
   }
 
   @Get("payments")
@@ -305,12 +343,26 @@ export class AdminController {
 
   @Post("refund-requests/:id/approve")
   async approveRefundRequest(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    const row = await this.prisma.refundRequest.findUnique({ where: { id } });
+    const row = await this.prisma.refundRequest.findUnique({
+      where: { id },
+      include: { membership: { include: { refund: true } } },
+    });
     if (!row || row.status !== "pending") throw new BadRequestException("Only a pending refund request can be approved");
-    const [, request] = await this.prisma.$transaction([
+    if (!["active", "pending"].includes(row.membership.status)) {
+      throw new BadRequestException("This membership cannot be refunded");
+    }
+    if (row.membership.refund) throw new BadRequestException("This membership already has a refund");
+    const [, , request] = await this.prisma.$transaction([
       this.prisma.membership.update({
         where: { id: row.membershipId },
         data: { status: "cancelled" },
+      }),
+      this.prisma.refund.create({
+        data: {
+          membershipId: row.membershipId,
+          amountPhp: row.amountPhp,
+          reason: row.reason,
+        },
       }),
       this.prisma.refundRequest.update({
         where: { id },
@@ -401,11 +453,21 @@ export class AdminController {
 
   @Get("reports")
   async reports() {
-    const [verified, queued, sent, totalRefunds, byStatus] = await Promise.all([
+    await this.maya.syncPending();
+    const [verified, mayaMemberships, staffMemberships, queued, sent, totalRefunds, byStatus] = await Promise.all([
       this.prisma.payment.aggregate({
         where: { status: "verified" },
         _count: { _all: true },
         _sum: { amountPhp: true },
+      }),
+      this.prisma.mayaCheckout.aggregate({
+        where: { purpose: "membership", status: "paid", applied: true },
+        _count: { _all: true },
+        _sum: { amountPhp: true },
+      }),
+      this.prisma.membership.findMany({
+        where: { reviewedById: { not: null }, status: { in: ["active", "expired", "cancelled"] } },
+        select: { plan: { select: { pricePhp: true } } },
       }),
       this.prisma.refund.aggregate({
         where: { status: "queued" },
@@ -421,14 +483,25 @@ export class AdminController {
         _count: true,
       }),
     ]);
+    const sessionPhp = Number(verified._sum.amountPhp || 0);
+    const mayaPhp = Number(mayaMemberships._sum.amountPhp || 0);
+    const staffPhp = staffMemberships.reduce((sum, row) => sum + Number(row.plan.pricePhp), 0);
+    const refundsSentPhp = Number(sent._sum.amountPhp || 0);
     return {
-      verifiedPayments: verified._count._all,
-      revenuePhp: Number(verified._sum.amountPhp || 0),
+      verifiedPayments: verified._count._all + mayaMemberships._count._all + staffMemberships.length,
+      revenuePhp: sessionPhp + mayaPhp + staffPhp - refundsSentPhp,
       refundsQueuedPhp: Number(queued._sum.amountPhp || 0),
-      refundsSentPhp: Number(sent._sum.amountPhp || 0),
+      refundsSentPhp,
       refundTotalPhp: Number(totalRefunds._sum.amountPhp || 0),
       appointments: byStatus,
     };
+  }
+
+  private async assertStaffCanReviewMembership(id: string) {
+    const checkout = await this.prisma.mayaCheckout.findFirst({
+      where: { membershipId: id, status: { in: ["pending", "paid"] } },
+    });
+    if (checkout) throw new BadRequestException("Maya confirms this membership. It does not need approval.");
   }
 }
 

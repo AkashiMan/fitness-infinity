@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { api, php, readCache } from "../../lib/api";
+import { startMembershipCheckout } from "../../lib/mayaCheckout";
 import { EmptyState, PageHeader, SectionCard, SkeletonList, StatTile, StatusChip } from "../../components/ui";
 
 export function MemberPackages() {
-  const navigate = useNavigate();
   const location = useLocation();
   const notice = (location.state as { msg?: string } | null)?.msg || "";
   const [plans, setPlans] = useState<any[]>(() => readCache<any[]>("/member/plans") ?? []);
   const [rows, setRows] = useState<any[]>(() => readCache<any[]>("/member/memberships") ?? []);
   const [loaded, setLoaded] = useState(() => readCache("/member/plans") !== undefined);
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState("");
 
   async function load() {
     const [list, mine] = await Promise.all([
@@ -23,11 +24,11 @@ export function MemberPackages() {
   }
   useEffect(() => { load().catch((e) => setErr(e.message)); }, []);
 
-  const waiting = rows.some((row) => row.status === "pending");
+  const proofWaiting = rows.some((row) => row.status === "pending" && row.proofStoragePath);
+  const openPlanId = rows.find((row) => row.status === "pending" && !row.proofStoragePath)?.planId;
   const featuredId = useMemo(() => {
-    const sorted = [...plans].sort((a, b) => a.durationDays - b.durationDays);
-    if (!sorted.length) return null;
-    return sorted[Math.floor((sorted.length - 1) / 2)].id;
+    const quarterly = plans.find((plan) => String(plan.name).toLowerCase() === "quarterly");
+    return quarterly?.id ?? null;
   }, [plans]);
   const current = rows.find((row) => row.status === "active") || rows[0];
 
@@ -36,7 +37,7 @@ export function MemberPackages() {
       <PageHeader
         kicker="Membership"
         title="Membership packages"
-        description="Choose a plan to pay. The reference and payment proof are on the next page."
+        description="Choose a plan to open checkout."
       />
       {err ? <div className="flash">{err}</div> : null}
       {notice ? <div className="okmsg">{notice}</div> : null}
@@ -60,7 +61,7 @@ export function MemberPackages() {
                   <p className="price-desc">{plan.description || "Gym membership"}</p>
                 </div>
                 <div className="price-figure">{php(plan.pricePhp)}</div>
-                <div className="muted">{plan.durationDays} days</div>
+                <div className="muted">{plan.durationDays >= 28 ? `${php(plan.pricePhp / (plan.durationDays / 30))} per month` : `${php(plan.pricePhp / plan.durationDays)} per day`} · {plan.durationDays} days</div>
                 <ul className="price-benefits">
                   {(plan.benefits?.length ? plan.benefits : ["Gym access for this plan"]).map((benefit: string) => (
                     <li key={benefit}>{benefit}</li>
@@ -69,8 +70,15 @@ export function MemberPackages() {
                 <button
                   type="button"
                   className={featured ? "btn secondary" : "btn price-choose"}
-                  disabled={waiting}
-                  onClick={() => navigate(`/member/packages/${plan.id}/pay`)}
+                  disabled={busy !== "" || proofWaiting || Boolean(openPlanId && openPlanId !== plan.id)}
+                  onClick={() => {
+                    setErr("");
+                    setBusy(plan.id);
+                    startMembershipCheckout(plan.id).catch((e) => {
+                      setErr(e instanceof Error ? e.message : "Could not open checkout");
+                      setBusy("");
+                    });
+                  }}
                 >
                   Choose plan
                 </button>
@@ -79,7 +87,7 @@ export function MemberPackages() {
           })}
         </div>
       )}
-      {waiting ? (
+      {proofWaiting ? (
         <SectionCard title="Payment in review">
           <p className="muted">A payment is already waiting for admin review. You can choose another plan after that review finishes.</p>
         </SectionCard>
@@ -88,6 +96,7 @@ export function MemberPackages() {
         {!loaded ? <SkeletonList rows={2} /> : rows.length === 0 ? (
           <EmptyState title="No membership payments" description="A package you submit will be listed here until admin reviews it." />
         ) : (
+          <div className="data-scroll">
           <div className="list-stack">
             {rows.map((row) => (
               <div className="list-row" key={row.id}>
@@ -96,10 +105,11 @@ export function MemberPackages() {
                     <strong>{row.plan.name}</strong>
                     <StatusChip status={row.status} />
                   </div>
-                  <div className="muted">{row.reference ? `Ref ${row.reference}` : "No reference"}{row.rejectReason ? ` · ${row.rejectReason}` : ""}</div>
+                  <div className="muted">{row.reference ? `Transaction reference number ${row.reference}` : "No transaction reference number"}{row.rejectReason ? ` · ${row.rejectReason}` : ""}</div>
                 </div>
               </div>
             ))}
+          </div>
           </div>
         )}
       </SectionCard>

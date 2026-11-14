@@ -34,10 +34,25 @@ export class MeController {
 
   @Get("me")
   async me(@CurrentUser() user: AuthUser) {
-    const profile = await this.prisma.profile.findUniqueOrThrow({
+    let profile = await this.prisma.profile.findUnique({
       where: { id: user.id },
       include: { trainer: true },
     });
+    if (!profile) {
+      try {
+        profile = await this.prisma.profile.create({
+          data: {
+            id: user.id,
+            email: user.email.toLowerCase(),
+            role: "member",
+            fullName: user.fullName,
+          },
+          include: { trainer: true },
+        });
+      } catch {
+        throw new UnauthorizedException("This login has no member profile");
+      }
+    }
     const trainer = profile.trainer as unknown as { paymentQrPath: string | null } | null;
     return {
       ...profile,

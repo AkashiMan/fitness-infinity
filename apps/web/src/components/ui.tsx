@@ -14,7 +14,106 @@ export function statusTone(status: string) {
   if (["verified", "approved", "completed", "active", "sent", "paid"].includes(value)) return "ok";
   if (["rejected", "expired", "cancelled", "no_show", "denied"].includes(value)) return "bad";
   if (["verifying", "awaiting_payment", "queued", "pending"].includes(value)) return "warn";
+  if (value === "inactive") return "idle";
   return "progress";
+}
+
+function lockPageScroll() {
+  const count = Number(document.body.dataset.scrollLock || "0") + 1;
+  document.body.dataset.scrollLock = String(count);
+  document.body.style.overflow = "hidden";
+  return () => {
+    const next = Number(document.body.dataset.scrollLock || "1") - 1;
+    if (next <= 0) {
+      delete document.body.dataset.scrollLock;
+      document.body.style.overflow = "";
+    } else {
+      document.body.dataset.scrollLock = String(next);
+    }
+  };
+}
+
+export function Modal({
+  open,
+  title,
+  size = "md",
+  dirty = false,
+  onClose,
+  children,
+  footer,
+}: {
+  open: boolean;
+  title: string;
+  size?: "sm" | "md" | "lg";
+  dirty?: boolean;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode | ((requestClose: () => void) => ReactNode);
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [ask, setAsk] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const node = ref.current;
+    if (!node) return;
+    const previous = document.activeElement as HTMLElement | null;
+    if (!node.open) node.showModal();
+    const unlock = lockPageScroll();
+    return () => {
+      if (node.open) node.close();
+      unlock();
+      previous?.focus?.();
+    };
+  }, [open]);
+
+  function requestClose() {
+    if (dirty) {
+      setAsk(true);
+      return;
+    }
+    onClose();
+  }
+
+  if (!open) return null;
+
+  return createPortal(
+    <dialog
+      ref={ref}
+      className={`layer-dialog modal modal-${size}`}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        requestClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) requestClose();
+      }}
+    >
+      <div className="modal-panel">
+        <header className="modal-head">
+          <h2 id={titleId}>{title}</h2>
+          <button className="icon-btn modal-close" type="button" aria-label="Close" onClick={requestClose}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </header>
+        <div className="modal-body">{children}</div>
+        <footer className="modal-foot">
+          {ask ? (
+            <div className="modal-discard">
+              <span>Discard unsaved changes?</span>
+              <button className="btn quiet" type="button" onClick={() => setAsk(false)}>Keep editing</button>
+              <button className="btn danger" type="button" onClick={onClose}>Discard</button>
+            </div>
+          ) : typeof footer === "function" ? footer(requestClose) : footer}
+        </footer>
+      </div>
+    </dialog>,
+    document.body,
+  );
 }
 
 export function StatusChip({ status }: { status: string }) {
@@ -39,8 +138,19 @@ export function PageHeader({
         <h1 className="page-title">{title}</h1>
         {description ? <p className="page-desc">{description}</p> : null}
       </div>
-      {actions ? <div className="row">{actions}</div> : null}
+      {actions ? <div className="row page-actions">{actions}</div> : null}
     </header>
+  );
+}
+
+function TileIcon() {
+  return (
+    <span className="stat-tile-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        <path d="M4 16l5-5 3 3 8-8" />
+        <path d="M14 6h6v6" />
+      </svg>
+    </span>
   );
 }
 
@@ -57,11 +167,10 @@ export function StatTile({
 }) {
   const body = (
     <>
+      <TileIcon />
+      <div className="stat-tile-label">{label}</div>
       <div className="stat-tile-value">{value}</div>
-      <div>
-        <div className="stat-tile-label">{label}</div>
-        {hint ? <div className="stat-tile-hint">{hint}</div> : null}
-      </div>
+      {hint ? <div className="stat-tile-hint">{hint}</div> : null}
     </>
   );
   if (to) return <Link className="stat-tile" to={to}>{body}</Link>;
@@ -88,11 +197,39 @@ export function SectionCard({
   );
 }
 
-export function EmptyState({ title, description }: { title: string; description: string }) {
+export function QrImage({ src, alt, empty }: { src?: string | null; alt: string; empty: string }) {
+  const [open, setOpen] = useState(false);
+  if (!src) return <EmptyState title="No QR uploaded" description={empty} />;
+  return (
+    <>
+      <button type="button" className="qr-button" onClick={() => setOpen(true)} aria-label={`Enlarge ${alt}`}>
+        <img className="qr" src={src} alt={alt} />
+        <span className="qr-hint">Save image</span>
+      </button>
+      {open ? createPortal(
+        <div className="code-modal-backdrop" onClick={() => setOpen(false)}>
+          <button type="button" className="qr-zoom" onClick={() => setOpen(false)} aria-label="Close enlarged QR">
+            <img src={src} alt={alt} />
+          </button>
+        </div>,
+        document.body,
+      ) : null}
+    </>
+  );
+}
+
+export function EmptyState({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
   return (
     <div className="empty-state">
+      <span className="empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+          <rect x="4" y="5" width="16" height="14" rx="2" />
+          <path d="M8 9h8M8 13h5" />
+        </svg>
+      </span>
       <strong>{title}</strong>
       <p className="muted">{description}</p>
+      {action}
     </div>
   );
 }
@@ -102,11 +239,10 @@ export function SkeletonStats({ count = 3 }: { count?: number }) {
     <div className="stat-grid" aria-hidden="true">
       {Array.from({ length: count }, (_, index) => (
         <div className="stat-tile" key={index}>
+          <div className="skeleton skeleton-line short" />
+          <div className="skeleton stat-tile-icon" />
           <div className="skeleton skeleton-value" />
-          <div>
-            <div className="skeleton skeleton-line" />
-            <div className="skeleton skeleton-line short" />
-          </div>
+          <div className="skeleton skeleton-line short" />
         </div>
       ))}
     </div>
@@ -209,6 +345,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const requestRef = useRef<ConfirmOptions | null>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const busyRef = useRef(false);
 
@@ -220,15 +357,13 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!request) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busyRef.current) close();
-    };
-    window.addEventListener("keydown", onKey);
+    const node = dialogRef.current;
+    if (!node) return;
+    if (!node.open) node.showModal();
+    const unlock = lockPageScroll();
     return () => {
-      document.body.style.overflow = previous;
-      window.removeEventListener("keydown", onKey);
+      if (node.open) node.close();
+      unlock();
     };
   }, [request]);
 
@@ -274,8 +409,19 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         document.body,
       ) : null}
       {request ? createPortal(
-        <div className="confirm-backdrop" onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
-          <div className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+        <dialog
+          ref={dialogRef}
+          className="layer-dialog confirm-layer"
+          aria-labelledby={titleId}
+          onCancel={(event) => {
+            event.preventDefault();
+            close();
+          }}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) close();
+          }}
+        >
+          <div className="confirm-dialog" role="document">
             <div className={`confirm-icon ${request.tone}`}>
               <ConfirmIcon tone={request.tone} />
             </div>
@@ -284,7 +430,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             {request.reason ? (
               <label className="field">
                 <span>Reason</span>
-                <textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Optional" />
+                <textarea rows={3} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Optional" />
               </label>
             ) : null}
             <div className="confirm-actions">
@@ -294,7 +440,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               </button>
             </div>
           </div>
-        </div>,
+        </dialog>,
         document.body,
       ) : null}
     </ConfirmContext.Provider>
