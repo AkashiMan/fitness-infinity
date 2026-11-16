@@ -10,6 +10,12 @@ const helper = `function fitnessCompilerFile(name) {
   const candidates = [
     path.join(__dirname, name),
     path.join(config.dirname, name),
+    path.join("/var/src", "generated", name),
+    path.join("/var/task", "src", "generated", name),
+    path.join("/var/task", "generated", name),
+    path.join("/var/task", "apps", "api", "src", "generated", name),
+    path.join(process.cwd(), "src", "generated", name),
+    path.join(process.cwd(), "generated", name),
     path.join(process.cwd(), "node_modules", ".prisma", "client", name),
     path.join(process.cwd(), "apps", "api", "dist", "generated", name),
     path.join(process.cwd(), "apps", "api", "src", "generated", name),
