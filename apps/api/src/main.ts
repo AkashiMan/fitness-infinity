@@ -1,9 +1,10 @@
 import "reflect-metadata";
+import { createServer } from "node:http";
 import { NestFactory } from "@nestjs/core";
 import { ValidationPipe } from "@nestjs/common";
-import { AppModule } from "./app.module";
 
 async function bootstrap() {
+  const { AppModule } = await import("./app.module.js");
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix("api");
   const configuredOrigins = process.env.CORS_ORIGIN?.split(",").map((item) => item.trim()).filter(Boolean);
@@ -39,4 +40,13 @@ async function bootstrap() {
   }
 }
 
-bootstrap();
+bootstrap().catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : "The API failed to start";
+  console.error(error);
+  const port = Number(process.env.PORT || process.env.API_PORT || 3001);
+  const server = createServer((_req, res) => {
+    res.writeHead(500, { "content-type": "application/json" });
+    res.end(JSON.stringify({ message }));
+  });
+  server.listen(port);
+});
