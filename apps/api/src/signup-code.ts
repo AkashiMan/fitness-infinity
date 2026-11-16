@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "crypto";
 import { BadRequestException } from "@nestjs/common";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
-import { createAdminClient } from "@supabase/server/core";
+import { createAdminClient } from "./supabase-admin";
 import { connect as netConnect, Socket } from "net";
 import { connect as tlsConnect, TLSSocket } from "tls";
 import { PrismaService } from "./prisma";

@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Post, Req } from "@nestjs/common";
 import { IsEmail, IsOptional, IsString, Matches, MaxLength, MinLength } from "class-validator";
 import type { Request } from "express";
-import { createAdminClient } from "@supabase/server/core";
+import { createAdminClient } from "./supabase-admin";
 import { Public } from "./auth/auth.decorators";
 import { PrismaService } from "./prisma";
 import { assertLoginGone, issueSignupCode, scryptMatches, sha224Code } from "./signup-code";
