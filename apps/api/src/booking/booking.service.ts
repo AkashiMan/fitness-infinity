@@ -8,6 +8,7 @@ import { blockedSlots, PrismaService, weeklyHours as weeklyHourRows } from "../p
 
 export const HOLD_MS = 15 * 60 * 1000;
 const SESSION_MINUTES = 60;
+const BOOKING_NOTICE_DAYS = 2;
 const MANILA_MS = 8 * 60 * 60 * 1000;
 
 function manilaWall(date: Date) {
@@ -25,6 +26,11 @@ function manilaWall(date: Date) {
 
 function manilaInstant(y: number, m: number, d: number, hour: number, minute: number) {
   return new Date(Date.UTC(y, m, d, hour, minute) - MANILA_MS);
+}
+
+export function earliestBookableAt(now = new Date()) {
+  const wall = manilaWall(now);
+  return manilaInstant(wall.y, wall.m, wall.d + BOOKING_NOTICE_DAYS, 0, 0);
 }
 
 function parseHm(value: string) {
@@ -284,6 +290,9 @@ export class BookingService {
     if (!trainerId) throw new ForbiddenException("Choose a trainer before booking a session");
     const trainer = await this.prisma.trainer.findUnique({ where: { id: trainerId } });
     if (!trainer?.isActive) throw new ForbiddenException("Choose an active trainer before booking a session");
+    if (startsAt < earliestBookableAt()) {
+      throw new BadRequestException("Book at least 2 days ahead so your trainer can prepare");
+    }
     const endsAt = addMinutes(startsAt, SESSION_MINUTES);
     await this.slotIsFree(trainerId, startsAt, endsAt);
     const settings = await this.prisma.gymSettings.findUniqueOrThrow({
@@ -356,6 +365,9 @@ export class BookingService {
       throw new BadRequestException("This session cannot be moved");
     }
     if (startsAt <= new Date()) throw new BadRequestException("Choose a future slot");
+    if (startsAt < earliestBookableAt()) {
+      throw new BadRequestException("Book at least 2 days ahead so your trainer can prepare");
+    }
     const endsAt = addMinutes(startsAt, SESSION_MINUTES);
     await this.slotIsFree(appt.trainerId, startsAt, endsAt, appt.id);
     return this.prisma.appointment.update({

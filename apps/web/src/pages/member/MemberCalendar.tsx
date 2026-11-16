@@ -1,107 +1,148 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, php, readCache } from "../../lib/api";
+import { api, php, readCache, referenceError } from "../../lib/api";
 import { fmt, manilaMonthBounds, manilaMonthGrid, shiftMonth } from "../../lib/time";
-import { PageHeader, SectionCard, SkeletonText, useConfirm } from "../../components/ui";
+import { PageHeader, QrImage, SectionCard, SkeletonText, useConfirm } from "../../components/ui";
 
 const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+type OpeningTrainer = { id: string; name: string; specialization: string; qrUrl: string | null };
+type Opening = { startsAt: string; endsAt: string; trainers: OpeningTrainer[] };
+
 export function MemberCalendar() {
   const [overview, setOverview] = useState<any>(() => readCache("/member/overview") ?? null);
-  const [trainers, setTrainers] = useState<any[]>(() => readCache<any[]>("/member/trainers") ?? []);
+  const [openings, setOpenings] = useState<Opening[]>([]);
   const [cursor, setCursor] = useState(new Date());
-  const [slots, setSlots] = useState<any[]>([]);
   const [day, setDay] = useState<string | null>(null);
-  const [time, setTime] = useState<string | null>(null);
+  const [time, setTime] = useState("");
+  const [trainerId, setTrainerId] = useState("");
   const [purpose, setPurpose] = useState("Training session");
+  const [reference, setReference] = useState("");
+  const [proof, setProof] = useState<File | null>(null);
   const [err, setErr] = useState("");
-  const [msg, setMsg] = useState("");
+  const [waiting, setWaiting] = useState("");
   const [loaded, setLoaded] = useState(false);
   const confirmAction = useConfirm();
 
   const month = useMemo(() => manilaMonthBounds(cursor), [cursor]);
   const gate = overview?.bookingGate as string | undefined;
-  const trainer = overview?.chosenTrainer;
-
-  async function loadOverview() {
-    const next = await api<any>("/member/overview");
-    setOverview(next);
-    return next;
-  }
 
   useEffect(() => {
-    loadOverview().catch((e) => setErr(e.message));
-    api<any[]>("/member/trainers").then(setTrainers).catch(() => undefined);
+    api<any>("/member/overview").then(setOverview).catch((e) => setErr(e.message));
   }, []);
 
   useEffect(() => {
-    if (gate !== "active" || !trainer) return;
+    if (gate !== "active") return;
     setLoaded(false);
-    api<any[]>(`/member/slots?from=${month.from.toISOString()}&to=${month.to.toISOString()}`)
+    api<Opening[]>(`/member/openings?from=${month.from.toISOString()}&to=${month.to.toISOString()}`)
       .then((rows) => {
-        setSlots(rows);
+        setOpenings(rows);
         setErr("");
         setLoaded(true);
       })
       .catch((e) => {
-        setSlots([]);
+        setOpenings([]);
         setErr(e.message);
         setLoaded(true);
       });
-  }, [gate, trainer, month.from, month.to]);
+  }, [gate, month.from, month.to]);
+
+  const trainers = useMemo(() => {
+    const map = new Map<string, OpeningTrainer>();
+    for (const slot of openings) {
+      for (const trainer of slot.trainers) map.set(trainer.id, trainer);
+    }
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [openings]);
+
+  const trainer = trainers.find((row) => row.id === trainerId) || null;
+  const trainerOpenings = openings.filter((slot) => slot.trainers.some((row) => row.id === trainerId));
 
   const openDays = useMemo(() => {
     const keys = new Set<string>();
-    for (const slot of slots) keys.add(fmt(slot.startsAt, "yyyy-MM-dd"));
+    for (const slot of trainerOpenings) keys.add(fmt(slot.startsAt, "yyyy-MM-dd"));
     return keys;
-  }, [slots]);
+  }, [trainerOpenings]);
 
-  const times = slots.filter((slot) => fmt(slot.startsAt, "yyyy-MM-dd") === day);
+  const times = trainerOpenings.filter((slot) => fmt(slot.startsAt, "yyyy-MM-dd") === day);
+  const windowLabel = times.length
+    ? `${fmt(times[0].startsAt, "h:mm a")} – ${fmt(times[times.length - 1].endsAt, "h:mm a")}`
+    : "";
 
-  function chooseTrainer(trainerId: string, name: string) {
-    confirmAction({
-      title: "Choose trainer",
-      message: `Are you sure you want to train with ${name}?`,
-      confirmLabel: "Choose trainer",
-      tone: "primary",
-      success: "Trainer saved",
-      run: async () => {
-        setErr("");
-        try {
-          await api("/member/trainer", { method: "PATCH", body: JSON.stringify({ trainerId }) });
-          await loadOverview();
-        } catch (e) {
-          const message = e instanceof Error ? e.message : "Could not save your trainer";
-          setErr(message);
-          throw new Error(message);
-        }
-      },
-    });
+  function chooseTrainer(id: string) {
+    setTrainerId(id);
+    setDay(null);
+    setTime("");
+    setReference("");
+    setProof(null);
   }
 
-  function book() {
-    if (!time) return;
+  function pickDay(key: string) {
+    setDay(key);
+    setTime("");
+    setReference("");
+    setProof(null);
+  }
+
+  function shift(next: Date) {
+    setCursor(next);
+    setDay(null);
+    setTime("");
+    setReference("");
+    setProof(null);
+  }
+
+  function pay() {
+    if (!time || !trainer) return;
+    if (!trainer.qrUrl) {
+      setErr("This trainer has not uploaded a payment QR.");
+      return;
+    }
+    if (!proof) {
+      setErr("Payment proof is required");
+      return;
+    }
+    const invalid = referenceError(reference);
+    if (invalid) {
+      setErr(invalid);
+      return;
+    }
+    const when = fmt(time, "MMM d, h:mm a");
+    const file = proof;
+    const ref = reference.trim();
     confirmAction({
-      title: "Book session",
-      message: "Are you sure you want to book this time?",
-      confirmLabel: "Book",
+      title: "Send payment",
+      message: `Pay ${trainer.name} for ${when}? The session stays pending until that trainer approves it.`,
+      confirmLabel: "Send payment",
       tone: "primary",
-      success: "Session booked",
+      success: "Waiting for trainer approval",
       run: async () => {
         setErr("");
-        setMsg("");
+        let bookedId = "";
         try {
-          await api("/member/appointments", {
+          await api("/member/trainer", { method: "PATCH", body: JSON.stringify({ trainerId: trainer.id }) });
+          const booked = await api<{ id: string }>("/member/appointments", {
             method: "POST",
             body: JSON.stringify({ startsAt: time, purpose }),
           });
-          setMsg("Session held for 15 minutes. Open Bookings and send payment proof.");
-          setTime(null);
-          const rows = await api<any[]>(`/member/slots?from=${month.from.toISOString()}&to=${month.to.toISOString()}`);
-          setSlots(rows);
+          bookedId = booked.id;
+          const body = new FormData();
+          body.append("reference", ref);
+          body.append("file", file);
+          await api(`/member/appointments/${booked.id}/reference`, { method: "POST", body });
+          setWaiting(`${when} with ${trainer.name} is waiting for that trainer to approve the payment.`);
+          setTrainerId("");
+          setDay(null);
+          setTime("");
+          setReference("");
+          setProof(null);
+          setPurpose("Training session");
+          const rows = await api<Opening[]>(`/member/openings?from=${month.from.toISOString()}&to=${month.to.toISOString()}`);
+          setOpenings(rows);
         } catch (e) {
-          const message = e instanceof Error ? e.message : "Booking failed";
-          setErr(message);
+          const message = e instanceof Error ? e.message : "Payment failed";
+          const held = bookedId ? " The session is held. Finish the proof on Bookings." : "";
+          setErr(`${message}${held}`);
           throw new Error(message);
         }
       },
@@ -113,19 +154,19 @@ export function MemberCalendar() {
       <PageHeader
         kicker="Schedule"
         title="Calendar"
-        description={overview ? `Times are Asia/Manila. Session fee (per 1-hour booking) ${php(overview.sessionFeePhp)}.` : "Times are Asia/Manila."}
+        description={overview ? `Times are Asia/Manila. Choose a trainer, then a date they are free, then a time inside their hours. Pay with that trainer's QR and wait for their approval. Book at least 2 days ahead. Session fee (per 1-hour booking) ${php(overview.sessionFeePhp)}.` : "Times are Asia/Manila. Choose a trainer, then a date, then a time."}
         actions={
-          gate === "active" && trainer ? (
+          gate === "active" ? (
             <>
-              <button className="btn secondary" onClick={() => { setCursor(shiftMonth(cursor, -1)); setDay(null); setTime(null); }}>Prev</button>
-              <button className="btn secondary" onClick={() => { setCursor(new Date()); setDay(null); setTime(null); }}>Today</button>
-              <button className="btn secondary" onClick={() => { setCursor(shiftMonth(cursor, 1)); setDay(null); setTime(null); }}>Next</button>
+              <button className="btn secondary" onClick={() => shift(shiftMonth(cursor, -1))}>Prev</button>
+              <button className="btn secondary" onClick={() => shift(new Date())}>Today</button>
+              <button className="btn secondary" onClick={() => shift(shiftMonth(cursor, 1))}>Next</button>
             </>
           ) : null
         }
       />
       {err ? <div className="flash">{err}</div> : null}
-      {msg ? <div className="okmsg">{msg}</div> : null}
+      {waiting ? <div className="okmsg">{waiting}</div> : null}
       {!overview ? (
         <SectionCard title="Calendar"><SkeletonText lines={6} /></SectionCard>
       ) : gate !== "active" ? (
@@ -139,64 +180,85 @@ export function MemberCalendar() {
             </>
           )}
         </SectionCard>
-      ) : !trainer ? (
-        <SectionCard title="Choose your trainer">
-          <p className="muted">You book with one trainer. You can change this later from your profile.</p>
-          <div className="list-stack">
-            {trainers.map((row) => (
-              <button className="list-row" key={row.id} onClick={() => chooseTrainer(row.id, row.profile.fullName || row.profile.email)} style={{ width: "100%", textAlign: "left" }}>
-                <strong>{row.profile.fullName || row.profile.email}</strong>
-                <div className="muted">{row.specialization}</div>
-              </button>
-            ))}
-          </div>
-        </SectionCard>
       ) : (
         <>
-          <SectionCard title={month.label}>
-            <p className="muted">{trainer.name} · {openDays.size} open {openDays.size === 1 ? "day" : "days"}</p>
-            {loaded && slots.length === 0 && !err ? <p>Your trainer has not set hours yet.</p> : null}
-            {!loaded ? <SkeletonText lines={6} /> : (
-            <div className="cal">
-              <div className="cal-head">{WEEK.map((name) => <div key={name} className="muted">{name}</div>)}</div>
-              <div className="cal-grid">
-                {manilaMonthGrid(month.y, month.m).map((cell) => cell.day == null ? (
-                  <div key={cell.key} />
-                ) : (
-                  <button
-                    key={cell.key}
-                    className={`day${openDays.has(cell.key) ? " open" : ""}${day === cell.key ? " on" : ""}`}
-                    disabled={!openDays.has(cell.key)}
-                    onClick={() => { setDay(cell.key); setTime(null); }}
-                  >
-                    {cell.day}
-                  </button>
-                ))}
-              </div>
-            </div>
+          <SectionCard title="1. Choose a trainer">
+            <p className="muted">The dates and times follow this trainer.</p>
+            {!loaded ? <SkeletonText lines={2} /> : trainers.length === 0 ? (
+              <p>No trainers have open hours this month.</p>
+            ) : (
+              <label className="field">
+                <span>Trainer</span>
+                <select value={trainerId} onChange={(e) => chooseTrainer(e.target.value)}>
+                  <option value="">Choose a trainer</option>
+                  {trainers.map((row) => (
+                    <option key={row.id} value={row.id}>{row.name} · {row.specialization}</option>
+                  ))}
+                </select>
+              </label>
             )}
           </SectionCard>
-          {day ? (
-            <SectionCard title={fmt(`${day}T00:00:00.000Z`, "MMMM d")}>
-              <div className="time-grid">
-                {times.map((slot) => (
-                  <button
-                    key={slot.startsAt}
-                    className={time === slot.startsAt ? "btn" : "btn secondary"}
-                    onClick={() => setTime(slot.startsAt)}
-                  >
-                    {fmt(slot.startsAt, "h:mm a")}
-                  </button>
-                ))}
-              </div>
-              {time ? (
-                <div style={{ marginTop: 16 }}>
-                  <div className="field-grid">
-                  <label className="field"><span>Purpose</span><input value={purpose} onChange={(e) => setPurpose(e.target.value)} /></label>
-                  </div>
-                  <button className="btn" onClick={book}>Book this time</button>
+          {trainer ? (
+            <SectionCard title={`2. Pick ${trainer.name}'s date`}>
+              <p className="muted">{month.label} · {openDays.size} open {openDays.size === 1 ? "day" : "days"}</p>
+              {loaded && openDays.size === 0 ? <p>{trainer.name} has no open hours this month.</p> : null}
+              <div className="cal">
+                <div className="cal-head">{WEEK.map((name) => <div key={name} className="muted">{name}</div>)}</div>
+                <div className="cal-grid">
+                  {manilaMonthGrid(month.y, month.m).map((cell) => cell.day == null ? (
+                    <div key={cell.key} />
+                  ) : (
+                    <button
+                      key={cell.key}
+                      className={`day${openDays.has(cell.key) ? " open" : ""}${day === cell.key ? " on" : ""}`}
+                      disabled={!openDays.has(cell.key)}
+                      onClick={() => pickDay(cell.key)}
+                    >
+                      {cell.day}
+                    </button>
+                  ))}
                 </div>
-              ) : null}
+              </div>
+            </SectionCard>
+          ) : null}
+          {trainer && day ? (
+            <SectionCard title="3. Pick a time">
+              {times.length === 0 ? (
+                <p>{trainer.name} is not open on this date.</p>
+              ) : (
+                <label className="field">
+                  <span>{fmt(`${day}T00:00:00.000Z`, "MMMM d")}</span>
+                  <select value={time} onChange={(e) => { setTime(e.target.value); setReference(""); setProof(null); }}>
+                    <option value="">Choose a time</option>
+                    {times.map((slot) => (
+                      <option key={slot.startsAt} value={slot.startsAt}>{fmt(slot.startsAt, "h:mm a")}</option>
+                    ))}
+                  </select>
+                  <span className="field-help">You can change this. It stays inside {trainer.name}'s hours on this date, {windowLabel}.</span>
+                </label>
+              )}
+            </SectionCard>
+          ) : null}
+          {trainer && time ? (
+            <SectionCard title="4. Pay with the trainer QR">
+              <p className="muted">Send {overview ? php(overview.sessionFeePhp) : "the session fee"} to {trainer.name} for {fmt(time, "MMM d, h:mm a")}. After you send the proof, the session waits for that trainer to approve it.</p>
+              <QrImage src={trainer.qrUrl} alt={`${trainer.name} payment QR`} empty="This trainer has not uploaded a payment QR." />
+              <div className="field-grid" style={{ marginTop: 16 }}>
+                <label className="field">
+                  <span>Purpose</span>
+                  <input value={purpose} onChange={(e) => setPurpose(e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>Transaction reference number</span>
+                  <input value={reference} onChange={(e) => setReference(e.target.value)} />
+                  <span className="field-help">Found in your GCash/bank transfer receipt.</span>
+                </label>
+                <label className="field">
+                  <span>Payment proof</span>
+                  <input type="file" accept="image/*" onChange={(e) => setProof(e.target.files?.[0] || null)} />
+                </label>
+              </div>
+              <button className="btn" onClick={pay} disabled={!trainer.qrUrl}>Send payment</button>
             </SectionCard>
           ) : null}
         </>

@@ -1,14 +1,17 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpException, HttpStatus, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
-import { Transform, Type } from "class-transformer";
-import { IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, MinLength } from "class-validator";
+import { Transform } from "class-transformer";
+import { IsIn, IsOptional, IsString, Matches, MinLength } from "class-validator";
+import { FoodEstimateDto, FoodLogDto } from "./food/food.dto";
+import { estimateFood } from "./food/food.estimate";
+import { estimateFromRemote, lookupPer100g } from "./food/food.lookup";
+import { parseFoodQuery, portionGrams, rankFoods } from "./food/food.portion";
+import { allowFoodEstimate, COULD_NOT_ESTIMATE, type TypedEstimate } from "./food/food.typed";
 import { memoryStorage } from "multer";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
-import { BookingService, membershipStanding } from "./booking/booking.service";
-import { PrismaService } from "./prisma";
-import { mayaLabels } from "./maya/maya.lookup";
-import { mayaSandboxEnabled } from "./maya/maya.rules";
+import { BookingService, earliestBookableAt, membershipStanding } from "./booking/booking.service";
+import { catalogFoods, memberFoodLogs, MemberFoodLog, PrismaService } from "./prisma";
 import { StorageService } from "./storage";
 
 class BookDto {
@@ -19,14 +22,6 @@ class BookDto {
 
 class TrainerChoiceDto {
   @IsString() trainerId!: string;
-}
-
-class FoodDto {
-  @Matches(/^\d{4}-\d{2}-\d{2}$/) loggedOn!: string;
-  @IsIn(["breakfast", "lunch", "dinner", "snack"]) meal!: "breakfast" | "lunch" | "dinner" | "snack";
-  @IsString() @MinLength(1) name!: string;
-  @IsOptional() @IsString() notes?: string;
-  @IsOptional() @Type(() => Number) @IsInt() @Min(10) @Max(5000) calories?: number;
 }
 
 const referencePattern = /^[A-Za-z0-9]{6,30}$/;
@@ -78,6 +73,16 @@ export class MemberController {
     private readonly storage: StorageService,
   ) {}
 
+  @Get("announcements")
+  announcements() {
+    return this.prisma.announcement.findMany({
+      where: { isPublished: true },
+      orderBy: { createdAt: "desc" },
+      take: 8,
+      select: { id: true, title: true, body: true, createdAt: true },
+    });
+  }
+
   @Get("overview")
   async overview(@CurrentUser() user: AuthUser) {
     const now = new Date();
@@ -120,7 +125,6 @@ export class MemberController {
       qrUrl: this.storage.getPublicUrl(settings.qrStoragePath),
       canBook: bookingGate === "active",
       bookingGate,
-      mayaEnabled: mayaSandboxEnabled(),
       refundRequest,
       refundReasons: REFUND_REASONS,
       chosenTrainer: chosen
@@ -232,12 +236,27 @@ export class MemberController {
   }
 
   @Get("trainers")
-  trainers() {
-    return this.prisma.trainer.findMany({
+  async trainers() {
+    const rows = await this.prisma.trainer.findMany({
       where: { isActive: true },
       include: { profile: true },
       orderBy: { createdAt: "asc" },
     });
+    const from = earliestBookableAt();
+    const to = new Date(from.getTime() + 28 * 24 * 60 * 60 * 1000);
+    const open = await Promise.all(rows.map(async (row) => {
+      const slots = await this.booking.listSlots(row.id, from, to);
+      return { row, slots };
+    }));
+    return open
+      .filter((item) => item.slots.length > 0)
+      .map(({ row, slots }) => ({
+        id: row.id,
+        specialization: row.specialization,
+        profile: { fullName: row.profile.fullName, email: row.profile.email },
+        openSlots: slots.length,
+        nextOpenAt: slots[0].startsAt,
+      }));
   }
 
   @Patch("trainer")
@@ -258,26 +277,108 @@ export class MemberController {
     };
   }
 
+  @Get("foods")
+  async foods(@Query("q") q?: string) {
+    const needle = (q || "").trim();
+    if (!needle) return [];
+    const rows = await catalogFoods(this.prisma).findMany({
+      where: { isActive: true },
+      orderBy: { name: "asc" },
+    });
+    return rankFoods(needle, rows).map((row) => ({
+      id: row.id,
+      name: row.name,
+      servingLabel: row.defaultServingLabel,
+      servingGrams: Number(row.defaultServingGrams),
+      kcalPer100g: row.kcalPer100g == null ? null : Number(row.kcalPer100g),
+      proteinPer100g: row.proteinGPer100g == null ? null : Number(row.proteinGPer100g),
+    }));
+  }
+
   @Get("food")
-  food(@CurrentUser() user: AuthUser) {
-    return this.prisma.foodLog.findMany({
+  async food(@CurrentUser() user: AuthUser) {
+    const rows = await memberFoodLogs(this.prisma).findMany({
       where: { memberId: user.id },
       orderBy: [{ loggedOn: "desc" }, { createdAt: "desc" }],
     });
+    return rows.map(presentFoodLog);
+  }
+
+  @Post("food/estimate")
+  async previewFood(@CurrentUser() user: AuthUser, @Body() body: FoodEstimateDto) {
+    if (!allowFoodEstimate(user.id)) throw new HttpException("Too many estimates. Wait a moment.", HttpStatus.TOO_MANY_REQUESTS);
+    return resolveTypedFood(body.text);
   }
 
   @Post("food")
-  addFood(@CurrentUser() user: AuthUser, @Body() body: FoodDto) {
-    return this.prisma.foodLog.create({
+  async addFood(@CurrentUser() user: AuthUser, @Body() body: FoodLogDto) {
+    const loggedOn = new Date(`${body.loggedOn}T00:00:00.000Z`);
+    if (body.text?.trim()) {
+      const estimate = await resolveTypedFood(body.text);
+      const row = await memberFoodLogs(this.prisma).create({
+        data: {
+          memberId: user.id,
+          loggedOn,
+          meal: body.meal,
+          foodId: estimate.foodId,
+          name: estimate.name,
+          grams: estimate.grams,
+          calories: estimate.calories,
+          proteinG: estimate.proteinG,
+          notes: body.notes ?? null,
+        },
+      });
+      return presentFoodLog(row);
+    }
+    if (body.foodId) {
+      const food = await catalogFoods(this.prisma).findFirst({ where: { id: body.foodId, isActive: true } });
+      if (!food) throw new BadRequestException("Choose a food from the list");
+      const grams = portionGrams({
+        quantity: body.quantity!,
+        unit: body.unit ?? null,
+        servingLabel: food.defaultServingLabel,
+        servingGrams: Number(food.defaultServingGrams),
+      });
+      if (grams == null || grams < 1 || grams > 2000) {
+        throw new BadRequestException("Amount must be from 1 to 2000 grams.");
+      }
+      const estimate = estimateFood({
+        kcalPer100g: food.kcalPer100g == null ? null : Number(food.kcalPer100g),
+        proteinPer100g: food.proteinGPer100g == null ? null : Number(food.proteinGPer100g),
+        grams,
+      });
+      if (estimate.calories != null && estimate.calories > 5000) {
+        throw new BadRequestException("That portion is over 5000 kcal. Use a smaller amount.");
+      }
+      const row = await memberFoodLogs(this.prisma).create({
+        data: {
+          memberId: user.id,
+          loggedOn,
+          meal: body.meal,
+          foodId: food.id,
+          name: food.name,
+          grams,
+          calories: estimate.calories,
+          proteinG: estimate.proteinG,
+          notes: body.notes ?? null,
+        },
+      });
+      return presentFoodLog(row);
+    }
+    const name = body.name?.trim();
+    if (!name) throw new BadRequestException("Food name is required");
+    const row = await memberFoodLogs(this.prisma).create({
       data: {
         memberId: user.id,
-        loggedOn: new Date(`${body.loggedOn}T00:00:00.000Z`),
+        loggedOn,
         meal: body.meal,
-        name: body.name.trim(),
-        notes: body.notes?.trim() || null,
-        calories: body.calories,
+        name,
+        calories: null,
+        proteinG: null,
+        notes: body.notes ?? null,
       },
     });
+    return presentFoodLog(row);
   }
 
   @Delete("food/:id")
@@ -288,6 +389,38 @@ export class MemberController {
     return { ok: true };
   }
 
+  @Get("openings")
+  async openings(@CurrentUser() user: AuthUser, @Query("from") from: string, @Query("to") to: string) {
+    if (!(await this.booking.hasActiveMembership(user.id))) {
+      throw new ForbiddenException("An active membership is required to book a session");
+    }
+    const trainers = await this.prisma.trainer.findMany({
+      where: { isActive: true },
+      include: { profile: true },
+      orderBy: { createdAt: "asc" },
+    });
+    const earliest = earliestBookableAt();
+    const start = new Date(from);
+    const end = new Date(to);
+    const grouped = new Map<string, { startsAt: string; endsAt: string; trainers: { id: string; name: string; specialization: string; qrUrl: string | null }[] }>();
+    for (const trainer of trainers) {
+      const slots = await this.booking.listSlots(trainer.id, start, end);
+      const qrUrl = this.storage.getPublicUrl(trainer.paymentQrPath);
+      for (const slot of slots) {
+        if (new Date(slot.startsAt) < earliest) continue;
+        const row = grouped.get(slot.startsAt) ?? { startsAt: slot.startsAt, endsAt: slot.endsAt, trainers: [] };
+        row.trainers.push({
+          id: trainer.id,
+          name: trainer.profile.fullName || trainer.profile.email,
+          specialization: trainer.specialization,
+          qrUrl,
+        });
+        grouped.set(slot.startsAt, row);
+      }
+    }
+    return [...grouped.values()].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  }
+
   @Get("slots")
   async slots(@CurrentUser() user: AuthUser, @Query("from") from: string, @Query("to") to: string) {
     if (!(await this.booking.hasActiveMembership(user.id))) {
@@ -296,7 +429,9 @@ export class MemberController {
     const profile = await this.prisma.profile.findUnique({ where: { id: user.id } });
     const trainerId = (profile as { chosenTrainerId?: string | null } | null)?.chosenTrainerId;
     if (!trainerId) throw new ForbiddenException("Choose a trainer before booking a session");
-    return this.booking.listSlots(trainerId, new Date(from), new Date(to));
+    const slots = await this.booking.listSlots(trainerId, new Date(from), new Date(to));
+    const earliest = earliestBookableAt();
+    return slots.filter((slot) => new Date(slot.startsAt) >= earliest);
   }
 
   @Get("appointments")
@@ -309,16 +444,11 @@ export class MemberController {
       }),
       this.prisma.gymSettings.findUniqueOrThrow({ where: { id: "default" } }),
     ]);
-    const fallback = this.storage.getPublicUrl(settings.qrStoragePath);
-    const labels = await mayaLabels(this.prisma, "payment", rows.flatMap((row) => row.payment ? [row.payment.id] : []));
-    const mayaEnabled = mayaSandboxEnabled();
     return rows.map((row) => ({
       ...row,
-      sessionQrUrl: this.storage.getPublicUrl(row.trainer.paymentQrPath) || fallback,
+      sessionQrUrl: this.storage.getPublicUrl(row.trainer.paymentQrPath),
       paymentAccountName: settings.paymentAccountName,
       proofUrl: this.storage.getPublicUrl(row.payment?.proofStoragePath || null),
-      maya: row.payment ? labels.get(row.payment.id) || null : null,
-      mayaEnabled,
     }));
   }
 
@@ -349,6 +479,23 @@ export class MemberController {
   cancel(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.booking.cancelByMember(user.id, id);
   }
+}
+
+async function resolveTypedFood(text: string): Promise<TypedEstimate> {
+  const remote = await lookupPer100g(parseFoodQuery(text).name);
+  const fromRemote = remote ? estimateFromRemote(text, remote) : null;
+  if (fromRemote && "calories" in fromRemote) return fromRemote;
+  if (fromRemote && "error" in fromRemote) throw new BadRequestException(fromRemote.error);
+  throw new BadRequestException(COULD_NOT_ESTIMATE);
+}
+
+function presentFoodLog(row: MemberFoodLog) {
+  return {
+    ...row,
+    grams: row.grams == null ? null : Number(row.grams),
+    proteinG: row.proteinG == null ? null : Number(row.proteinG),
+    estimateSource: row.estimateSource ?? (row.calories != null ? "estimate" : null),
+  };
 }
 
 function refundableMembership<T extends { status: string; startsAt: Date; endsAt: Date }>(rows: T[], now: Date) {

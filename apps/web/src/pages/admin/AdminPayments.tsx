@@ -17,8 +17,7 @@ export function AdminPayments() {
   }
   useEffect(() => { load().catch((e) => { setErr(e.message); setReady(true); }); }, []);
 
-  const waiting = memberships.filter((row) => row.status === "pending" && row.proofStoragePath && !(row.maya && ["pending", "paid"].includes(row.maya.status)));
-  const paidMaya = memberships.filter((row) => row.maya?.status === "paid");
+  const waiting = memberships.filter((row) => row.status === "pending" && row.proofStoragePath);
   const refunds = [
     ...payments.filter((row) => row.refund).map((row) => ({
       id: row.refund.id,
@@ -42,7 +41,7 @@ export function AdminPayments() {
     <div className="page-shell page-fill">
       <PageHeader
         title="Payments and refunds"
-        description="Maya membership payments start on their own. Proof photos still wait here. Session payments are reviewed by the trainer."
+        description="Proof photos wait here. Session payments are reviewed by the trainer."
       />
       {err ? <div className="flash">{err}</div> : null}
       <SectionCard title="Membership payments">
@@ -58,7 +57,7 @@ export function AdminPayments() {
                   <td>{row.member.fullName || row.member.email}</td>
                   <td>{row.plan.name} · {php(row.plan.pricePhp)}</td>
                   <td>{row.reference || "—"}</td>
-                  <td>{row.proofUrl ? <a href={row.proofUrl} target="_blank" rel="noreferrer">Open proof</a> : row.maya ? "Maya" : "—"}</td>
+                  <td>{row.proofUrl ? <a href={row.proofUrl} target="_blank" rel="noreferrer">Open proof</a> : "—"}</td>
                   <td className="row">
                     <button className="btn success" onClick={() => confirmAction({
                       title: "Approve payment",
@@ -88,25 +87,6 @@ export function AdminPayments() {
           </div>
         )}
       </SectionCard>
-      {paidMaya.length > 0 ? (
-        <SectionCard title="Paid with Maya">
-          <div className="data-scroll">
-            <table>
-              <thead><tr><th>Member</th><th>Package</th><th>Transaction reference number</th><th>Proof</th></tr></thead>
-              <tbody>
-                {paidMaya.map((row) => (
-                  <tr key={row.id}>
-                    <td>{row.member.fullName || row.member.email}</td>
-                    <td>{row.plan.name} · {php(row.plan.pricePhp)}</td>
-                    <td>{row.maya.requestReference}</td>
-                    <td>—</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </SectionCard>
-      ) : null}
       <SectionCard title="Refunds">
         {!ready ? <SkeletonList rows={3} /> : refunds.length === 0 ? (
           <EmptyState title="No refunds" description="Refunded packages, cancelled sessions, and no-shows that qualify will queue a refund here." />

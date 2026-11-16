@@ -50,7 +50,7 @@ export function MemberHome() {
           <span className="action-tile-icon">+</span>
           <span>
             <div className="action-tile-title">Book a session</div>
-            <div className="action-tile-hint">Pick a date, then a time. The trainer reviews the session payment.</div>
+            <div className="action-tile-hint">Choose a trainer, a date, and a time, then pay with that trainer's QR.</div>
           </span>
         </Link>
       ) : (d.bookingGate ?? (d.canBook ? "active" : "none")) === "pending" ? (

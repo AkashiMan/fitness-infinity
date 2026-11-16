@@ -4,11 +4,12 @@ import { supabase } from "../lib/supabase";
 import { api, prefetch } from "../lib/api";
 import { applyColorScheme } from "../lib/scheme";
 import { Me } from "../App";
+import { AnnouncementBell } from "./AnnouncementBell";
 import { MenuToggleIcon, useConfirm } from "./ui";
 
 const prefetchPaths = {
-  member: ["/member/overview", "/member/plans", "/member/memberships", "/member/appointments", "/member/trainers", "/member/food"],
-  trainer: ["/trainer/overview", "/trainer/appointments", "/trainer/weekly-hours", "/trainer/blocks", "/trainer/members"],
+  member: ["/member/overview", "/member/announcements", "/member/plans", "/member/memberships", "/member/appointments", "/member/trainers", "/member/food"],
+  trainer: ["/trainer/overview", "/trainer/announcements", "/trainer/appointments", "/trainer/weekly-hours", "/trainer/blocks", "/trainer/members"],
   admin: ["/admin/dashboard", "/admin/members", "/admin/plans", "/admin/trainers", "/admin/memberships", "/admin/payments", "/admin/announcements", "/admin/reports", "/admin/settings", "/admin/site"],
 } as const;
 
@@ -184,10 +185,6 @@ export function AppShell({
             <div className="muted">{roleLabel[area]}</div>
           </div>
         </div>
-        <label className="nav-search">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="6" /><path d="m20 20-3.5-3.5" /></svg>
-          <input aria-label="Search" placeholder="Search" />
-        </label>
         {(area === "admin"
           ? [
               { label: "Workspace", items: links.slice(0, 4) },
@@ -210,10 +207,17 @@ export function AppShell({
         <div className="sidebar-foot">
           <div className="status-chip">All systems operational</div>
           <div className="wordmark"><DumbbellIcon /> Fitness Infinity</div>
-          <div className="scheme-toggle drawer-scheme" role="group" aria-label="Color scheme">
-            <button type="button" className={dark ? "" : "on"} aria-pressed={!dark} onClick={() => chooseScheme(false)}>Light</button>
-            <button type="button" className={dark ? "on" : ""} aria-pressed={dark} onClick={() => chooseScheme(true)}>Dark</button>
-          </div>
+          <button
+            type="button"
+            className="scheme-switch"
+            role="switch"
+            aria-checked={dark}
+            aria-label="Dark mode"
+            onClick={() => chooseScheme(!dark)}
+          >
+            <span>Dark mode</span>
+            <span className="scheme-switch-track" aria-hidden="true"><span className="scheme-switch-thumb" /></span>
+          </button>
           <button className="btn secondary" style={{ width: "100%" }} onClick={signOut}>
             Sign out
           </button>
@@ -234,10 +238,9 @@ export function AppShell({
           </button>
           <p className="crumb">{roleLabel[area]} <span>›</span> {crumb}</p>
           <div className="topbar-tools">
-            <div className="scheme-toggle" role="group" aria-label="Color scheme">
-              <button type="button" className={dark ? "" : "on"} aria-pressed={!dark} onClick={() => chooseScheme(false)}>Light</button>
-              <button type="button" className={dark ? "on" : ""} aria-pressed={dark} onClick={() => chooseScheme(true)}>Dark</button>
-            </div>
+            {area === "member" || area === "trainer" ? (
+              <AnnouncementBell path={area === "member" ? "/member/announcements" : "/trainer/announcements"} />
+            ) : null}
             <time className="today">{today}</time>
           </div>
         </header>

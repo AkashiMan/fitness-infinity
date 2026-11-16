@@ -52,6 +52,67 @@ export function weeklyHours(client: object): WeeklyHourDelegate {
   return (client as unknown as { trainerWeeklyHour: WeeklyHourDelegate }).trainerWeeklyHour;
 }
 
+export type CatalogFood = {
+  id: string;
+  name: string;
+  aliases: string[];
+  defaultServingLabel: string;
+  defaultServingGrams: { toString(): string };
+  kcalPer100g: { toString(): string } | null;
+  proteinGPer100g: { toString(): string } | null;
+};
+
+type CatalogFoodDelegate = {
+  findMany(args: { where: { isActive: boolean }; orderBy: { name: "asc" | "desc" } }): Promise<CatalogFood[]>;
+  findFirst(args: { where: { id: string; isActive: boolean } }): Promise<CatalogFood | null>;
+};
+
+export function catalogFoods(client: object): CatalogFoodDelegate {
+  return (client as unknown as { food: CatalogFoodDelegate }).food;
+}
+
+export type MemberFoodLog = {
+  id: string;
+  memberId: string;
+  foodId: string | null;
+  loggedOn: Date;
+  meal: string;
+  name: string;
+  notes: string | null;
+  grams: { toString(): string } | null;
+  calories: number | null;
+  proteinG: { toString(): string } | null;
+  confidence: string | null;
+  estimateSource: string | null;
+  createdAt: Date;
+};
+
+type MemberFoodLogDelegate = {
+  findMany(args: {
+    where: { memberId: string };
+    orderBy: { loggedOn?: "asc" | "desc"; createdAt?: "asc" | "desc" }[];
+  }): Promise<MemberFoodLog[]>;
+  create(args: {
+    data: {
+      memberId: string;
+      loggedOn: Date;
+      meal: "breakfast" | "lunch" | "dinner" | "snack";
+      name: string;
+      foodId?: string | null;
+      grams?: number | null;
+      calories?: number | null;
+      proteinG?: number | null;
+      notes?: string | null;
+      confidence?: string | null;
+      estimateSource?: string | null;
+    };
+  }): Promise<MemberFoodLog>;
+};
+
+export function memberFoodLogs(client: object): MemberFoodLogDelegate {
+  return (client as unknown as { foodLog: MemberFoodLogDelegate }).foodLog;
+}
+
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit {
   async onModuleInit() {

@@ -51,7 +51,7 @@ export function TrainerAppointments() {
                   </div>
                   <p className="muted">{a.member.fullName || a.member.email} · {a.purpose} · goal {a.memberGoal}</p>
                   <p className="muted">Payment {a.payment?.status} · {php(a.payment?.amountPhp || 0)}{a.payment?.reference ? ` · Transaction reference number ${a.payment.reference}` : ""}</p>
-                  {a.maya?.status === "paid" ? <p className="muted">Paid with Maya · {a.maya.requestReference}. No proof photo.</p> : a.proofUrl ? <p><a href={a.proofUrl} target="_blank" rel="noreferrer">Open payment proof</a></p> : null}
+                  {a.proofUrl ? <p><a href={a.proofUrl} target="_blank" rel="noreferrer">Open payment proof</a></p> : null}
                   <div className="row">
                     {a.status === "verifying" ? (
                       <>

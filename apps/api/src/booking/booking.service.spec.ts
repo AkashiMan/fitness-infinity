@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { BookingService } from "./booking.service";
+import { BookingService, earliestBookableAt } from "./booking.service";
 
 function prismaMock() {
   return {
@@ -24,6 +24,13 @@ function prismaMock() {
 }
 
 describe("BookingService rules", () => {
+  it("opens booking on the Manila day two days from now", () => {
+    const now = new Date("2026-11-16T13:19:00.000Z");
+    expect(earliestBookableAt(now).toISOString()).toBe("2026-11-17T16:00:00.000Z");
+    expect(new Date("2026-11-17T01:00:00.000Z").getTime()).toBeLessThan(earliestBookableAt(now).getTime());
+    expect(new Date("2026-11-18T00:00:00.000Z").getTime()).toBeGreaterThanOrEqual(earliestBookableAt(now).getTime());
+  });
+
   let prisma: ReturnType<typeof prismaMock>;
   let service: BookingService;
 
