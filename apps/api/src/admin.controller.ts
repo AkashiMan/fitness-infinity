@@ -19,9 +19,7 @@ import { memoryStorage } from "multer";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
 import { BookingService } from "./booking/booking.service";
-import { MayaService } from "./maya/maya.service";
 import { PrismaService } from "./prisma";
-import { mayaLabels } from "./maya/maya.lookup";
 import { StorageService } from "./storage";
 import { clearSiteCache } from "./site.controller";
 
@@ -66,7 +64,6 @@ export class AdminController {
     private readonly prisma: PrismaService,
     private readonly booking: BookingService,
     private readonly storage: StorageService,
-    private readonly maya: MayaService,
   ) {}
 
   @Get("dashboard")
@@ -75,11 +72,11 @@ export class AdminController {
       this.prisma.profile.count({ where: { role: "member" } }),
       this.prisma.trainer.count({ where: { isActive: true } }),
       this.prisma.membership.count({
-        where: { status: "pending", proofStoragePath: { not: null }, mayaCheckouts: { none: { status: { in: ["pending", "paid"] } } } },
+        where: { status: "pending", proofStoragePath: { not: null } },
       }),
       this.prisma.refund.count({ where: { status: "queued" } }),
       this.prisma.membership.findMany({
-        where: { status: "pending", proofStoragePath: { not: null }, mayaCheckouts: { none: { status: { in: ["pending", "paid"] } } } },
+        where: { status: "pending", proofStoragePath: { not: null } },
         orderBy: { createdAt: "desc" },
         take: 6,
         include: { plan: true, member: true },
@@ -238,16 +235,13 @@ export class AdminController {
 
   @Get("memberships")
   async memberships() {
-    await this.maya.syncPending();
     const rows = await this.prisma.membership.findMany({
       include: { plan: true, member: true, refund: true },
       orderBy: { createdAt: "desc" },
     });
-    const labels = await mayaLabels(this.prisma, "membership", rows.map((row) => row.id));
     return rows.map((row) => ({
       ...row,
       proofUrl: this.storage.getPublicUrl(row.proofStoragePath),
-      maya: labels.get(row.id) || null,
     }));
   }
 
@@ -255,7 +249,6 @@ export class AdminController {
   async verifyMembership(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     const row = await this.prisma.membership.findUnique({ where: { id }, include: { plan: true } });
     if (!row || row.status !== "pending") throw new BadRequestException("Only a pending membership payment can be verified");
-    await this.assertStaffCanReviewMembership(id);
     const startsAt = new Date();
     const endsAt = new Date(startsAt.getTime() + row.plan.durationDays * 24 * 60 * 60 * 1000);
     await this.prisma.membership.updateMany({
@@ -273,7 +266,6 @@ export class AdminController {
   async rejectMembership(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: RejectDto) {
     const row = await this.prisma.membership.findUnique({ where: { id } });
     if (!row || row.status !== "pending") throw new BadRequestException("Only a pending membership payment can be rejected");
-    await this.assertStaffCanReviewMembership(id);
     return this.prisma.membership.update({
       where: { id },
       data: {
@@ -453,7 +445,6 @@ export class AdminController {
 
   @Get("reports")
   async reports() {
-    await this.maya.syncPending();
     const [verified, mayaMemberships, staffMemberships, queued, sent, totalRefunds, byStatus] = await Promise.all([
       this.prisma.payment.aggregate({
         where: { status: "verified" },
@@ -497,12 +488,6 @@ export class AdminController {
     };
   }
 
-  private async assertStaffCanReviewMembership(id: string) {
-    const checkout = await this.prisma.mayaCheckout.findFirst({
-      where: { membershipId: id, status: { in: ["pending", "paid"] } },
-    });
-    if (checkout) throw new BadRequestException("Maya confirms this membership. It does not need approval.");
-  }
 }
 
 function splitBenefits(value?: string) {

@@ -239,18 +239,40 @@ model TrainerWeeklyHour {
   @@map("trainer_weekly_hours")
 }
 
+model Food {
+  id                   String    @id @default(uuid()) @db.Uuid
+  name                 String
+  aliases              String[]  @default([])
+  kcalPer100g          Decimal?  @map("kcal_per_100g") @db.Decimal(6, 1)
+  proteinGPer100g      Decimal?  @map("protein_g_per_100g") @db.Decimal(5, 1)
+  defaultServingLabel  String    @map("default_serving_label")
+  defaultServingGrams  Decimal   @map("default_serving_grams") @db.Decimal(6, 1)
+  source               String
+  isActive             Boolean   @default(true) @map("is_active")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  foodLogs             FoodLog[]
+
+  @@index([name])
+  @@map("foods")
+}
+
 model FoodLog {
   id        String   @id @default(uuid()) @db.Uuid
   memberId  String   @map("member_id") @db.Uuid
   member    Profile  @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  foodId    String?  @map("food_id") @db.Uuid
+  food      Food?    @relation(fields: [foodId], references: [id], onDelete: SetNull)
   loggedOn  DateTime @map("logged_on") @db.Date
   meal      Meal
   name      String
   notes     String?
-  calories  Int?
-  createdAt DateTime @default(now()) @map("created_at")
+  grams          Decimal? @db.Decimal(6, 1)
+  calories       Int?
+  proteinG       Decimal? @map("protein_g") @db.Decimal(6, 1)
+  createdAt      DateTime @default(now()) @map("created_at")
 
   @@index([memberId, loggedOn])
+  @@index([foodId])
   @@map("food_logs")
 }
 

@@ -26,7 +26,6 @@ const cache = new Map<string, { at: number; data: unknown }>();
 const inflight = new Map<string, Promise<unknown>>();
 
 function cacheable(path: string, method: string) {
-  if (path.startsWith("/member/maya/")) return false;
   return method === "GET" && (path.startsWith("/member/") || path.startsWith("/trainer/") || path.startsWith("/admin/"));
 }
 

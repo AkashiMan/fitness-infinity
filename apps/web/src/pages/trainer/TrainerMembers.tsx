@@ -98,9 +98,14 @@ export function TrainerMemberDetail() {
                       <div className="session-head">
                         <strong style={{ textTransform: "capitalize" }}>{item.meal}</strong>
                         <span>{item.name}</span>
+                        {item.estimateSource === "estimate" ? <span className="chip warn">Estimate</span> : null}
                       </div>
-                      {item.notes ? <div className="muted">Notes to trainer: {item.notes}</div> : null}
-                      {item.calories != null ? <div className="muted">{item.calories} kcal</div> : null}
+                      <div className="muted">
+                        {item.grams != null ? `${item.grams} g · ` : ""}
+                        {item.calories != null ? `${item.calories} kcal` : "not calculated"}
+                        {" · "}
+                        {item.proteinG != null ? `${item.proteinG} g protein` : "not calculated"}
+                      </div>
                     </div>
                   ))}
                 </div>

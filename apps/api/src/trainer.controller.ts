@@ -7,7 +7,6 @@ import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
 import { BookingService, membershipStanding } from "./booking/booking.service";
 import { blockedSlots, PrismaService, weeklyHours as weeklyHourRows } from "./prisma";
-import { mayaLabels } from "./maya/maya.lookup";
 import { StorageService } from "./storage";
 
 class WeeklyDayDto {
@@ -82,6 +81,16 @@ export class TrainerController {
       shiftEnd: string;
       paymentQrPath: string | null;
     };
+  }
+
+  @Get("announcements")
+  announcements() {
+    return this.prisma.announcement.findMany({
+      where: { isPublished: true },
+      orderBy: { createdAt: "desc" },
+      take: 8,
+      select: { id: true, title: true, body: true, createdAt: true },
+    });
   }
 
   @Get("overview")
@@ -215,7 +224,11 @@ export class TrainerController {
         meal: string;
         name: string;
         notes: string | null;
+        grams: { toString(): string } | null;
         calories: number | null;
+        proteinG: { toString(): string } | null;
+        confidence: string | null;
+        estimateSource: string | null;
       }[];
     } | null>)({
       where: { id },
@@ -236,7 +249,12 @@ export class TrainerController {
       address: member.address,
       goal: member.goal,
       membership: standing === "active" || standing === "pending" || standing === "expired" ? standing : "none",
-      foodLogs: member.foodLogs,
+      foodLogs: member.foodLogs.map((row) => ({
+        ...row,
+        grams: row.grams == null ? null : Number(row.grams),
+        proteinG: row.proteinG == null ? null : Number(row.proteinG),
+        estimateSource: row.estimateSource ?? (row.calories != null ? "estimate" : null),
+      })),
     };
   }
 
@@ -297,15 +315,9 @@ export class TrainerController {
       include: { member: true, payment: { include: { refund: true } } },
       orderBy: { startsAt: "desc" },
     });
-    const labels = await mayaLabels(
-      this.prisma,
-      "payment",
-      rows.flatMap((row) => (row.payment ? [row.payment.id] : [])),
-    );
     return rows.map((row) => ({
       ...row,
       proofUrl: this.storage.getPublicUrl((row.payment as unknown as { proofStoragePath?: string | null } | null)?.proofStoragePath || null),
-      maya: row.payment ? labels.get(row.payment.id) || null : null,
     }));
   }
 

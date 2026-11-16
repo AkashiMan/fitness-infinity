@@ -24,8 +24,6 @@ import { MemberHome } from "./pages/member/MemberHome";
 import { MemberCalendar } from "./pages/member/MemberCalendar";
 import { MemberBookings } from "./pages/member/MemberBookings";
 import { MemberPackages } from "./pages/member/MemberPackages";
-import { MemberPackagePay } from "./pages/member/MemberPackagePay";
-import { MemberMayaReturn } from "./pages/member/MemberMayaReturn";
 import { MemberFood } from "./pages/member/MemberFood";
 import { TrainerHome } from "./pages/trainer/TrainerHome";
 import { TrainerAvailability } from "./pages/trainer/TrainerAvailability";
@@ -138,8 +136,6 @@ export default function App() {
         <Route path="/member" element={<AppShell me={me!} area="member" onUpdated={setMe} onSignOut={() => { setMe(null); navigate("/"); }} />}>
           <Route index element={<MemberHome />} />
           <Route path="packages" element={<MemberPackages />} />
-          <Route path="packages/:planId/pay" element={<MemberPackagePay />} />
-          <Route path="pay/maya/:reference" element={<MemberMayaReturn />} />
           <Route path="calendar" element={<MemberCalendar />} />
           <Route path="bookings" element={<MemberBookings />} />
           <Route path="food" element={<MemberFood />} />

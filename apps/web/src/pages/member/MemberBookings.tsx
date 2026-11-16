@@ -11,7 +11,6 @@ export function MemberBookings() {
   const [slots, setSlots] = useState<Record<string, any[]>>({});
   const [moving, setMoving] = useState<string | null>(null);
   const [err, setErr] = useState("");
-  const [mayaBusy, setMayaBusy] = useState("");
   const confirmAction = useConfirm();
   const [loaded, setLoaded] = useState(() => readCache("/member/appointments") !== undefined);
 
@@ -32,7 +31,7 @@ export function MemberBookings() {
       <PageHeader
         kicker="Sessions"
         title="My bookings"
-        description="Send the transaction reference number and proof while the hold is open. The trainer reviews that session payment. You can move a future session to another open slot."
+        description="Pay from the calendar with the trainer QR. The trainer approves that payment. A hold that still needs a proof can be finished here, and a future session can move to another open slot."
       />
       {err ? <div className="flash">{err}</div> : null}
       {!loaded ? <SkeletonStats count={3} /> : (
@@ -73,24 +72,7 @@ export function MemberBookings() {
               </ul>
               {a.status === "awaiting_payment" ? (
                 <>
-                  {a.mayaEnabled ? (
-                    <button className="btn" disabled={mayaBusy === a.id} onClick={async () => {
-                      setErr("");
-                      setMayaBusy(a.id);
-                      try {
-                        const result = await api<{ redirectUrl: string }>(`/member/appointments/${a.id}/maya`, { method: "POST" });
-                        const page = new URL(result.redirectUrl);
-                        if (page.protocol !== "https:" || !["payments-web-sandbox.paymaya.com", "payments-web-sandbox.maya.ph"].includes(page.hostname)) {
-                          throw new Error("Maya sandbox did not return a hosted payment page");
-                        }
-                        window.location.assign(page.toString());
-                      } catch (e) {
-                        setErr(e instanceof Error ? e.message : "Could not start Maya");
-                        setMayaBusy("");
-                      }
-                    }}>Pay with Maya</button>
-                  ) : null}
-                  <QrImage src={a.sessionQrUrl} alt="Session payment QR" empty="Upload your gym's real payment QR" />
+                  <QrImage src={a.sessionQrUrl} alt="Trainer payment QR" empty="This trainer has not uploaded a payment QR." />
                   {a.paymentAccountName ? <p>Account name: {a.paymentAccountName}</p> : null}
                   <div className="field-grid">
                   <label className="field">

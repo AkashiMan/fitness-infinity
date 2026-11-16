@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api } from "../lib/api";
 import { Me } from "../App";
 import { PageHeader, QrImage, SectionCard, useConfirm } from "../components/ui";
@@ -11,29 +11,19 @@ export function ProfilePage({ me, onUpdated }: { me: Me; onUpdated: (me: Me) => 
   const [address, setAddress] = useState(me.address || "");
   const [goal, setGoal] = useState(me.goal || "Maintenance");
   const [specialization, setSpecialization] = useState(me.trainer?.specialization || "General Fitness");
-  const [shiftStart, setShiftStart] = useState(me.trainer?.shiftStart || "08:00");
   const [shiftEnd, setShiftEnd] = useState(me.trainer?.shiftEnd || "16:00");
   const [bio, setBio] = useState(me.trainer?.bio || "");
   const [qrUrl, setQrUrl] = useState(me.trainer?.qrUrl || null);
   const [currentPassword, setCurrent] = useState("");
   const [newPassword, setNew] = useState("");
-  const [trainerId, setTrainerId] = useState(me.chosenTrainerId || "");
-  const [trainers, setTrainers] = useState<{ id: string; profile: { fullName: string | null; email: string } }[]>([]);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const confirmAction = useConfirm();
-  const showGoal = me.role === "member" || me.role === "trainer";
-
-  useEffect(() => {
-    if (me.role !== "member") return;
-    api<{ id: string; profile: { fullName: string | null; email: string } }[]>("/member/trainers")
-      .then(setTrainers)
-      .catch(() => undefined);
-  }, [me.role]);
+  const showGoal = me.role === "member";
 
   return (
     <div className="page-shell">
-      <PageHeader kicker="Account" title="Profile" description="Your name, contact details, and fitness goal are shared inside the gym workspace." />
+      <PageHeader kicker="Account" title="Profile" description={me.role === "trainer" ? "Your name and contact details are shared inside the gym workspace." : "Your name, contact details, and fitness goal are shared inside the gym workspace."} />
       {msg ? <div className="okmsg">{msg}</div> : null}
       {err ? <div className="flash">{err}</div> : null}
       <div className="section-grid two">
@@ -60,21 +50,9 @@ export function ProfilePage({ me, onUpdated }: { me: Me; onUpdated: (me: Me) => 
             </select>
           </label>
         ) : null}
-        {me.role === "member" ? (
-          <label className="field">
-            <span>My trainer</span>
-            <select value={trainerId} onChange={(e) => setTrainerId(e.target.value)}>
-              <option value="">Choose a trainer</option>
-              {trainers.map((trainer) => (
-                <option key={trainer.id} value={trainer.id}>{trainer.profile.fullName || trainer.profile.email}</option>
-              ))}
-            </select>
-          </label>
-        ) : null}
         {me.trainer ? (
           <>
             <label className="field"><span>Specialization</span><input value={specialization} onChange={(e) => setSpecialization(e.target.value)} /></label>
-            <label className="field"><span>Shift start</span><input value={shiftStart} onChange={(e) => setShiftStart(e.target.value)} placeholder="08:00" /></label>
             <label className="field"><span>Shift end</span><input value={shiftEnd} onChange={(e) => setShiftEnd(e.target.value)} placeholder="16:00" /></label>
             <label className="field wide"><span>Bio</span><textarea rows={3} value={bio} onChange={(e) => setBio(e.target.value)} /></label>
           </>
@@ -97,12 +75,9 @@ export function ProfilePage({ me, onUpdated }: { me: Me; onUpdated: (me: Me) => 
                     phone,
                     address,
                     ...(showGoal ? { goal } : {}),
-                    ...(me.trainer ? { specialization, shiftStart, shiftEnd, bio } : {}),
+                    ...(me.trainer ? { specialization, shiftEnd, bio } : {}),
                   }),
                 });
-                if (me.role === "member" && trainerId) {
-                  await api("/member/trainer", { method: "PATCH", body: JSON.stringify({ trainerId }) });
-                }
                 onUpdated(await api<Me>("/me"));
                 setMsg("Profile saved");
               } catch (e) {

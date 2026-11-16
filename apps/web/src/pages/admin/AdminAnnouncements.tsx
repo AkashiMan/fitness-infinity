@@ -16,7 +16,7 @@ export function AdminAnnouncements() {
   useEffect(() => { load(); }, []);
   return (
     <div className="page-shell">
-      <PageHeader title="Announcements" description="Published notes show on the member home." />
+      <PageHeader title="Announcements" description="Published notes notify members and trainers." />
       <div className="section-grid two">
       <SectionCard title="New announcement">
         <div className="field-grid">
@@ -37,7 +37,7 @@ export function AdminAnnouncements() {
       </SectionCard>
       <SectionCard title="Published">
         {!ready ? <SkeletonList rows={3} /> : rows.length === 0 ? (
-          <EmptyState title="No announcements" description="Write the first note for members." />
+          <EmptyState title="No announcements" description="Write the first note for members and trainers." />
         ) : (
           <div className="data-scroll">
           <div className="list-stack">

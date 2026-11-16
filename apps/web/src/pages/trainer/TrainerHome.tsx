@@ -10,9 +10,12 @@ export function TrainerHome() {
   const name = me.fullName?.split(" ")[0] || "Trainer";
   const [d, setD] = useState<any>(() => readCache("/trainer/overview") ?? null);
   const [rows, setRows] = useState<any[]>(() => readCache<any[]>("/trainer/appointments") ?? []);
+  const [notes, setNotes] = useState<any[]>(() => readCache<any[]>("/trainer/announcements") ?? []);
+  const [notesReady, setNotesReady] = useState(() => readCache("/trainer/announcements") !== undefined);
   useEffect(() => {
     api("/trainer/overview").then(setD).catch(() => undefined);
     api<any[]>("/trainer/appointments").then(setRows).catch(() => undefined);
+    api<any[]>("/trainer/announcements").then((next) => { setNotes(next); setNotesReady(true); }).catch(() => setNotesReady(true));
   }, []);
   const waiting = rows.filter((row) => row.status === "verifying");
   const todayKey = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
@@ -73,6 +76,22 @@ export function TrainerHome() {
           )}
         </SectionCard>
       </div>
+      <SectionCard title="Announcements">
+        {!notesReady ? <SkeletonList rows={2} /> : notes.length === 0 ? (
+          <EmptyState title="No announcements" description="Notes from the gym will show up here." />
+        ) : (
+          <div className="list-stack">
+            {notes.map((note) => (
+              <article className="list-row" key={note.id}>
+                <div>
+                  <strong>{note.title}</strong>
+                  <p className="muted">{note.body}</p>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </SectionCard>
     </div>
   );
 }
