@@ -18,6 +18,7 @@ import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Max, Min } from "clas
 import { memoryStorage } from "multer";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
+import { DenyCancellationDto } from "./booking/cancellation";
 import { BookingService } from "./booking/booking.service";
 import { PrismaService } from "./prisma";
 import { StorageService } from "./storage";
@@ -41,6 +42,7 @@ class SettingsDto {
   @IsOptional() @IsNumber() @Min(0) sessionFeePhp?: number;
   @IsOptional() @IsInt() @Min(0) cancellationRefundHours?: number;
   @IsOptional() @IsInt() @Min(0) @Max(100) noShowRefundPercent?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(100) emergencyTrainerSharePercent?: number;
 }
 
 class RejectDto {
@@ -400,8 +402,30 @@ export class AdminController {
         sessionFeePhp: body.sessionFeePhp,
         cancellationRefundHours: body.cancellationRefundHours,
         noShowRefundPercent: body.noShowRefundPercent,
+        emergencyTrainerSharePercent: body.emergencyTrainerSharePercent,
       },
     });
+  }
+
+  @Get("cancellation-requests")
+  cancellationRequests() {
+    return this.prisma.cancellationRequest.findMany({
+      include: {
+        member: true,
+        appointment: { include: { trainer: { include: { profile: true } }, payment: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  @Post("cancellation-requests/:id/approve")
+  approveCancellation(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.booking.approveCancellation(user.id, id);
+  }
+
+  @Post("cancellation-requests/:id/deny")
+  denyCancellation(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: DenyCancellationDto) {
+    return this.booking.denyCancellation(user.id, id, body.denyNote);
   }
 
   @Post("settings/qr")

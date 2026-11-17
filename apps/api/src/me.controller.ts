@@ -1,7 +1,9 @@
-import { Body, Controller, Get, Patch, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Patch, Post, UnauthorizedException, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
 import { IsBoolean, IsIn, IsOptional, IsString, Matches, MinLength } from "class-validator";
+import { memoryStorage } from "multer";
 import { createClient } from "@supabase/supabase-js";
-import { CurrentUser } from "./auth/auth.decorators";
+import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
 import { PrismaService } from "./prisma";
 import { StorageService } from "./storage";
@@ -56,6 +58,7 @@ export class MeController {
     const trainer = profile.trainer as unknown as { paymentQrPath: string | null } | null;
     return {
       ...profile,
+      avatarUrl: this.storage.profilePublicUrl(profile.avatarPath),
       trainer: trainer
         ? { ...profile.trainer, qrUrl: this.storage.getPublicUrl(trainer.paymentQrPath) }
         : null,
@@ -86,6 +89,26 @@ export class MeController {
         },
       });
     }
+    return this.me(user);
+  }
+
+  @Post("me/avatar")
+  @Roles("member", "trainer")
+  @UseInterceptors(FileInterceptor("file", { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
+  async avatar(@CurrentUser() user: AuthUser, @UploadedFile() file: Express.Multer.File) {
+    if (user.role !== "member" && user.role !== "trainer") {
+      throw new BadRequestException("Only members and trainers can upload a profile photo");
+    }
+    if (!file) throw new BadRequestException("Choose an image.");
+    const current = await this.prisma.profile.findUnique({ where: { id: user.id } });
+    const uploaded = await this.storage.uploadProfileImage(file, user.role, user.id);
+    if (current?.avatarPath && current.avatarPath !== uploaded.path) {
+      await this.storage.removeProfileImage(current.avatarPath);
+    }
+    await this.prisma.profile.update({
+      where: { id: user.id },
+      data: { avatarPath: uploaded.path },
+    });
     return this.me(user);
   }
 

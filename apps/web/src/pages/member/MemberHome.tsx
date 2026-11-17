@@ -38,19 +38,18 @@ export function MemberHome() {
     <div className="page-shell">
       <PageHeader kicker={greeting()} title={name} description={today} />
       {err ? <div className="flash">{err}</div> : null}
-      {!d ? <SkeletonStats count={3} /> : (
+      {!d ? <SkeletonStats count={2} /> : (
       <div className="stat-grid">
-        <StatTile label="Open bookings" value={d ? open.length : "—"} hint="Still on your schedule" to="/member/bookings" />
-        <StatTile label="Session fee (per 1-hour booking)" value={d ? php(d.sessionFeePhp) : "—"} to="/member/calendar" />
+        <StatTile label="Walk-in fee" value={d ? php(d.sessionFeePhp) : "—"} />
         <StatTile label="Membership" value={d ? (m ? m.status : "None") : "—"} hint={m ? m.plan.name : "Buy a package for admin review"} to="/member/packages" />
       </div>
       )}
       {!d ? null : (d.bookingGate ?? (d.canBook ? "active" : "none")) === "active" ? (
-        <Link className="action-tile" to="/member/calendar">
+        <Link className="action-tile" to="/member/book">
           <span className="action-tile-icon">+</span>
           <span>
             <div className="action-tile-title">Book a session</div>
-            <div className="action-tile-hint">Choose a trainer, a date, and a time, then pay with that trainer's QR.</div>
+            <div className="action-tile-hint">Choose a trainer, a date, and the hours you want, then pay with that trainer's QR.</div>
           </span>
         </Link>
       ) : (d.bookingGate ?? (d.canBook ? "active" : "none")) === "pending" ? (
@@ -93,7 +92,7 @@ export function MemberHome() {
             <div className="list-row">
               <div className="session-main">
                 <div className="session-head">
-                  <strong>{fmt(next.startsAt)}</strong>
+                  <strong>{fmt(next.startsAt)} – {fmt(next.endsAt, "h:mm a")}</strong>
                   <StatusChip status={next.status} />
                 </div>
                 <div className="muted">{next.trainer?.profile?.fullName || next.purpose || "Session"}</div>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, php, readCache, referenceError } from "../../lib/api";
+import { api, php, readCache } from "../../lib/api";
+import { endsInsideFreeHours, openStretches } from "../../lib/sessionRange";
 import { fmt, manilaMonthBounds, manilaMonthGrid, shiftMonth } from "../../lib/time";
 import { PageHeader, QrImage, SectionCard, SkeletonText, useConfirm } from "../../components/ui";
 
@@ -9,26 +10,36 @@ const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 type OpeningTrainer = { id: string; name: string; specialization: string; qrUrl: string | null };
 type Opening = { startsAt: string; endsAt: string; trainers: OpeningTrainer[] };
 
-export function MemberCalendar() {
+export function MemberCalendar({
+  embedded = false,
+  onBooked,
+}: {
+  embedded?: boolean;
+  onBooked?: (id: string) => void;
+} = {}) {
   const [overview, setOverview] = useState<any>(() => readCache("/member/overview") ?? null);
   const [openings, setOpenings] = useState<Opening[]>([]);
   const [cursor, setCursor] = useState(new Date());
   const [day, setDay] = useState<string | null>(null);
   const [time, setTime] = useState("");
+  const [end, setEnd] = useState("");
   const [trainerId, setTrainerId] = useState("");
   const [purpose, setPurpose] = useState("Training session");
-  const [reference, setReference] = useState("");
   const [proof, setProof] = useState<File | null>(null);
   const [err, setErr] = useState("");
   const [waiting, setWaiting] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [appointments, setAppointments] = useState<any[]>(() => readCache<any[]>("/member/appointments") ?? []);
   const confirmAction = useConfirm();
+  const openRequest = appointments.some((row) => ["awaiting_payment", "verifying", "paid"].includes(row.status));
+  const openRequestMessage = "You already have a session waiting for your trainer. You can book another after they accept or reject it, or after the session is finished.";
 
   const month = useMemo(() => manilaMonthBounds(cursor), [cursor]);
   const gate = overview?.bookingGate as string | undefined;
 
   useEffect(() => {
     api<any>("/member/overview").then(setOverview).catch((e) => setErr(e.message));
+    api<any[]>("/member/appointments").then(setAppointments).catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -65,22 +76,25 @@ export function MemberCalendar() {
   }, [trainerOpenings]);
 
   const times = trainerOpenings.filter((slot) => fmt(slot.startsAt, "yyyy-MM-dd") === day);
-  const windowLabel = times.length
-    ? `${fmt(times[0].startsAt, "h:mm a")} – ${fmt(times[times.length - 1].endsAt, "h:mm a")}`
-    : "";
+  const stretches = openStretches(times);
+  const windowLabel = stretches.map((slot) => `${fmt(slot.startsAt, "h:mm a")} – ${fmt(slot.endsAt, "h:mm a")}`).join(", ");
+  const endChoices = time ? endsInsideFreeHours(time, times) : [];
+  const chosenEnd = endChoices.find((slot) => slot.endsAt === end) ?? null;
+  const rate = Number(overview?.sessionFeePhp ?? 0);
+  const total = chosenEnd ? rate * chosenEnd.hours : rate;
 
   function chooseTrainer(id: string) {
     setTrainerId(id);
     setDay(null);
     setTime("");
-    setReference("");
+    setEnd("");
     setProof(null);
   }
 
   function pickDay(key: string) {
     setDay(key);
     setTime("");
-    setReference("");
+    setEnd("");
     setProof(null);
   }
 
@@ -88,12 +102,12 @@ export function MemberCalendar() {
     setCursor(next);
     setDay(null);
     setTime("");
-    setReference("");
+    setEnd("");
     setProof(null);
   }
 
   function pay() {
-    if (!time || !trainer) return;
+    if (!time || !end || !chosenEnd || !trainer || openRequest) return;
     if (!trainer.qrUrl) {
       setErr("This trainer has not uploaded a payment QR.");
       return;
@@ -102,17 +116,11 @@ export function MemberCalendar() {
       setErr("Payment proof is required");
       return;
     }
-    const invalid = referenceError(reference);
-    if (invalid) {
-      setErr(invalid);
-      return;
-    }
-    const when = fmt(time, "MMM d, h:mm a");
+    const when = `${fmt(time, "MMM d, h:mm a")} – ${fmt(end, "h:mm a")}`;
     const file = proof;
-    const ref = reference.trim();
     confirmAction({
       title: "Send payment",
-      message: `Pay ${trainer.name} for ${when}? The session stays pending until that trainer approves it.`,
+      message: `Pay ${trainer.name} ${php(total)} for ${when} (${chosenEnd.hours} ${chosenEnd.hours === 1 ? "hour" : "hours"})? The session stays pending until that trainer approves it.`,
       confirmLabel: "Send payment",
       tone: "primary",
       success: "Waiting for trainer approval",
@@ -123,22 +131,23 @@ export function MemberCalendar() {
           await api("/member/trainer", { method: "PATCH", body: JSON.stringify({ trainerId: trainer.id }) });
           const booked = await api<{ id: string }>("/member/appointments", {
             method: "POST",
-            body: JSON.stringify({ startsAt: time, purpose }),
+            body: JSON.stringify({ startsAt: time, hours: chosenEnd.hours, purpose }),
           });
           bookedId = booked.id;
           const body = new FormData();
-          body.append("reference", ref);
           body.append("file", file);
           await api(`/member/appointments/${booked.id}/reference`, { method: "POST", body });
           setWaiting(`${when} with ${trainer.name} is waiting for that trainer to approve the payment.`);
+          setAppointments((rows) => [{ id: booked.id, status: "verifying" }, ...rows]);
           setTrainerId("");
           setDay(null);
           setTime("");
-          setReference("");
+          setEnd("");
           setProof(null);
           setPurpose("Training session");
           const rows = await api<Opening[]>(`/member/openings?from=${month.from.toISOString()}&to=${month.to.toISOString()}`);
           setOpenings(rows);
+          onBooked?.(booked.id);
         } catch (e) {
           const message = e instanceof Error ? e.message : "Payment failed";
           const held = bookedId ? " The session is held. Finish the proof on Bookings." : "";
@@ -149,24 +158,29 @@ export function MemberCalendar() {
     });
   }
 
+  const monthActions = gate === "active" ? (
+    <>
+      <button className="btn secondary" onClick={() => shift(shiftMonth(cursor, -1))}>Prev</button>
+      <button className="btn secondary" onClick={() => shift(new Date())}>Today</button>
+      <button className="btn secondary" onClick={() => shift(shiftMonth(cursor, 1))}>Next</button>
+    </>
+  ) : null;
+
   return (
     <div className="page-shell">
-      <PageHeader
-        kicker="Schedule"
-        title="Calendar"
-        description={overview ? `Times are Asia/Manila. Choose a trainer, then a date they are free, then a time inside their hours. Pay with that trainer's QR and wait for their approval. Book at least 2 days ahead. Session fee (per 1-hour booking) ${php(overview.sessionFeePhp)}.` : "Times are Asia/Manila. Choose a trainer, then a date, then a time."}
-        actions={
-          gate === "active" ? (
-            <>
-              <button className="btn secondary" onClick={() => shift(shiftMonth(cursor, -1))}>Prev</button>
-              <button className="btn secondary" onClick={() => shift(new Date())}>Today</button>
-              <button className="btn secondary" onClick={() => shift(shiftMonth(cursor, 1))}>Next</button>
-            </>
-          ) : null
-        }
-      />
+      {embedded ? (
+        monthActions ? <div className="row page-actions">{monthActions}</div> : null
+      ) : (
+        <PageHeader
+          kicker="Schedule"
+          title="Calendar"
+          description={overview ? `Times are Asia/Manila. Choose a trainer, then a date, then a start and end inside their hours. Pay with that trainer's QR and wait for their approval. Book at least 2 days ahead. Session fee ${php(overview.sessionFeePhp)} per hour.` : "Times are Asia/Manila. Choose a trainer, then a date, then the hours."}
+          actions={monthActions}
+        />
+      )}
       {err ? <div className="flash">{err}</div> : null}
       {waiting ? <div className="okmsg">{waiting}</div> : null}
+      {openRequest ? <div className="flash">{openRequestMessage}</div> : null}
       {!overview ? (
         <SectionCard title="Calendar"><SkeletonText lines={6} /></SectionCard>
       ) : gate !== "active" ? (
@@ -222,26 +236,39 @@ export function MemberCalendar() {
             </SectionCard>
           ) : null}
           {trainer && day ? (
-            <SectionCard title="3. Pick a time">
+            <SectionCard title="3. Choose the hours">
               {times.length === 0 ? (
                 <p>{trainer.name} is not open on this date.</p>
               ) : (
-                <label className="field">
-                  <span>{fmt(`${day}T00:00:00.000Z`, "MMMM d")}</span>
-                  <select value={time} onChange={(e) => { setTime(e.target.value); setReference(""); setProof(null); }}>
-                    <option value="">Choose a time</option>
-                    {times.map((slot) => (
-                      <option key={slot.startsAt} value={slot.startsAt}>{fmt(slot.startsAt, "h:mm a")}</option>
-                    ))}
-                  </select>
-                  <span className="field-help">You can change this. It stays inside {trainer.name}'s hours on this date, {windowLabel}.</span>
-                </label>
+                <div className="field-grid">
+                  <label className="field">
+                    <span>Start</span>
+                    <select value={time} onChange={(e) => { setTime(e.target.value); setEnd(""); setProof(null); }}>
+                      <option value="">Choose a start</option>
+                      {times.map((slot) => (
+                        <option key={slot.startsAt} value={slot.startsAt}>{fmt(slot.startsAt, "h:mm a")}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>End</span>
+                    <select value={end} onChange={(e) => { setEnd(e.target.value); setProof(null); }} disabled={!time}>
+                      <option value="">Choose an end</option>
+                      {endChoices.map((slot) => (
+                        <option key={slot.endsAt} value={slot.endsAt}>{fmt(slot.endsAt, "h:mm a")} · {slot.hours} {slot.hours === 1 ? "hour" : "hours"}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
               )}
+              {times.length > 0 ? (
+                <p className="muted">Open on this date: {windowLabel}. The session stays in one open stretch, and the fee is {php(rate)} per hour{chosenEnd ? ` · ${chosenEnd.hours} ${chosenEnd.hours === 1 ? "hour" : "hours"} is ${php(total)}` : ""}.</p>
+              ) : null}
             </SectionCard>
           ) : null}
-          {trainer && time ? (
+          {trainer && time && chosenEnd ? (
             <SectionCard title="4. Pay with the trainer QR">
-              <p className="muted">Send {overview ? php(overview.sessionFeePhp) : "the session fee"} to {trainer.name} for {fmt(time, "MMM d, h:mm a")}. After you send the proof, the session waits for that trainer to approve it.</p>
+              <p className="muted">Send {php(total)} to {trainer.name} for {fmt(time, "MMM d, h:mm a")} – {fmt(end, "h:mm a")} ({chosenEnd.hours} {chosenEnd.hours === 1 ? "hour" : "hours"}). After you send the proof, the session waits for that trainer to approve it.</p>
               <QrImage src={trainer.qrUrl} alt={`${trainer.name} payment QR`} empty="This trainer has not uploaded a payment QR." />
               <div className="field-grid" style={{ marginTop: 16 }}>
                 <label className="field">
@@ -249,16 +276,11 @@ export function MemberCalendar() {
                   <input value={purpose} onChange={(e) => setPurpose(e.target.value)} />
                 </label>
                 <label className="field">
-                  <span>Transaction reference number</span>
-                  <input value={reference} onChange={(e) => setReference(e.target.value)} />
-                  <span className="field-help">Found in your GCash/bank transfer receipt.</span>
-                </label>
-                <label className="field">
                   <span>Payment proof</span>
                   <input type="file" accept="image/*" onChange={(e) => setProof(e.target.files?.[0] || null)} />
                 </label>
               </div>
-              <button className="btn" onClick={pay} disabled={!trainer.qrUrl}>Send payment</button>
+              <button className="btn" onClick={pay} disabled={!trainer.qrUrl || openRequest}>Send payment</button>
             </SectionCard>
           ) : null}
         </>

@@ -14,18 +14,61 @@ export function ProfilePage({ me, onUpdated }: { me: Me; onUpdated: (me: Me) => 
   const [shiftEnd, setShiftEnd] = useState(me.trainer?.shiftEnd || "16:00");
   const [bio, setBio] = useState(me.trainer?.bio || "");
   const [qrUrl, setQrUrl] = useState(me.trainer?.qrUrl || null);
+  const [avatarUrl, setAvatarUrl] = useState(me.avatarUrl || null);
   const [currentPassword, setCurrent] = useState("");
   const [newPassword, setNew] = useState("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const confirmAction = useConfirm();
   const showGoal = me.role === "member";
+  const canUploadPhoto = me.role === "member" || me.role === "trainer";
 
   return (
     <div className="page-shell">
       <PageHeader kicker="Account" title="Profile" description={me.role === "trainer" ? "Your name and contact details are shared inside the gym workspace." : "Your name, contact details, and fitness goal are shared inside the gym workspace."} />
       {msg ? <div className="okmsg">{msg}</div> : null}
       {err ? <div className="flash">{err}</div> : null}
+      {canUploadPhoto ? (
+        <SectionCard title="Photo">
+          <p className="muted">This photo is shown with your profile in the gym workspace.</p>
+          {avatarUrl ? <img className="profile-photo" src={avatarUrl} alt="Your profile photo" /> : <div className="profile-photo avatar" aria-hidden="true">{(me.fullName || me.email || "FI").slice(0, 1).toUpperCase()}</div>}
+          <label className="field">
+            <span>Profile photo</span>
+          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (!file) return;
+            confirmAction({
+              title: "Upload profile photo",
+              message: "Are you sure you want to use this photo?",
+              confirmLabel: "Upload",
+              tone: "primary",
+              success: "Profile photo uploaded",
+              run: async () => {
+                const body = new FormData();
+                body.append("file", file);
+                try {
+                  const saved = await api<Me>("/me/avatar", { method: "POST", body });
+                  if (!saved.avatarUrl) {
+                    const message = "The photo has no public address. Check the profile-images bucket.";
+                    setErr(message);
+                    throw new Error(message);
+                  }
+                  setAvatarUrl(saved.avatarUrl);
+                  onUpdated(saved);
+                  setMsg("Profile photo uploaded");
+                } catch (error) {
+                  const message = error instanceof Error ? error.message : "Upload failed";
+                  setErr(message);
+                  throw new Error(message);
+                }
+              },
+            });
+          }} />
+            <span className="field-help">JPEG, PNG, or WebP. Up to 5 MB.</span>
+          </label>
+        </SectionCard>
+      ) : null}
       <div className="section-grid two">
       <SectionCard title="Details">
         <div className="meta-row">

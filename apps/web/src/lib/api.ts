@@ -114,14 +114,6 @@ async function requestJson<T>(path: string, init: RequestInit): Promise<T> {
   return json as T;
 }
 
-export function referenceError(value: string) {
-  const trimmed = value.trim();
-  if (!/^[A-Za-z0-9]{6,30}$/.test(trimmed)) {
-    return "Transaction reference number must be 6 to 30 letters or numbers.";
-  }
-  return "";
-}
-
 export const php = (n: number | string) => {
   const value = typeof n === "number" ? n : Number(n);
   if (!Number.isFinite(value)) return "₱—";

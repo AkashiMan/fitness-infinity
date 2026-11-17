@@ -39,9 +39,9 @@ export function TermsPage({ me }: { me: Me | null }) {
               </ul>
             )}
             <h2>Membership payment</h2>
-            <p>A membership is paid with the membership QR. You send a transaction reference and a proof photo. An admin verifies it before the membership is active.</p>
+            <p>A membership is paid with the membership QR. You send a proof photo. An admin verifies it before the membership is active.</p>
             <h2>Sessions and payment</h2>
-            <p>A training session fee is {php(data.fees.sessionFeePhp)}. An unpaid booking is held for 15 minutes. You pay with that trainer's QR, then send a transaction reference and a proof photo. Your trainer reviews that payment. The money moves outside this app.</p>
+            <p>A training session fee is {php(data.fees.sessionFeePhp)} per hour. An unpaid booking is held for 15 minutes. You pay with that trainer's QR, then send a proof photo. Your trainer reviews that payment. The money moves outside this app.</p>
             <h2>Cancellation and refunds</h2>
             <p>A session cancelled at least {data.fees.cancellationRefundHours} hours ahead can be queued for a refund. A no-show refund, when one is queued, is {data.fees.noShowRefundPercent} percent. A membership refund is a request the admin accepts or refuses. The app records that decision. It does not send the money.</p>
           </>

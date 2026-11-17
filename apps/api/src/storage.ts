@@ -3,6 +3,11 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
 const SITE_LIMIT = 5 * 1024 * 1024;
+const PROFILE_LIMIT = 5 * 1024 * 1024;
+
+export function profileImagePath(role: "member" | "trainer", profileId: string, ext: string) {
+  return `${role}/${profileId}${ext}`;
+}
 
 export function sniffImage(buffer: Buffer) {
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
@@ -87,6 +92,47 @@ export class StorageService {
     const bucket = process.env.QR_BUCKET || "training-payment-qr";
     if (!client) return null;
     return client.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+  }
+
+  private profileBucket() {
+    return process.env.PROFILE_BUCKET || "profile-images";
+  }
+
+  profilePublicUrl(path: string | null) {
+    if (!path) return null;
+    if (path.startsWith("http")) return path;
+    const client = this.getClient();
+    if (!client) return null;
+    return client.storage.from(this.profileBucket()).getPublicUrl(path).data.publicUrl;
+  }
+
+  async uploadProfileImage(file: Express.Multer.File, role: "member" | "trainer", profileId: string) {
+    if (!file?.buffer?.length) throw new BadRequestException("Choose an image.");
+    if (file.size > PROFILE_LIMIT || file.buffer.length > PROFILE_LIMIT) {
+      throw new BadRequestException("Images must be 5 MB or smaller.");
+    }
+    const sniffed = sniffImage(file.buffer);
+    if (!sniffed) throw new BadRequestException("Use a JPEG, PNG, or WebP image.");
+    const client = this.getClient();
+    if (!client) {
+      throw new BadRequestException("Storage is not connected, so this photo cannot be saved. Check the profile-images bucket.");
+    }
+    const path = profileImagePath(role, profileId, sniffed.ext);
+    const { error } = await client.storage.from(this.profileBucket()).upload(path, file.buffer, {
+      contentType: sniffed.type,
+      upsert: true,
+    });
+    if (error) throw new BadRequestException(error.message || "Could not store the photo");
+    const publicUrl = this.profilePublicUrl(path);
+    if (!publicUrl) throw new BadRequestException("The photo was stored but has no public address. Make the profile-images bucket public.");
+    return { path, publicUrl };
+  }
+
+  async removeProfileImage(path: string | null) {
+    if (!path || !/^(member|trainer)\/[0-9a-f-]+\.(jpg|png|webp)$/i.test(path)) return;
+    const client = this.getClient();
+    if (!client) return;
+    await client.storage.from(this.profileBucket()).remove([path]);
   }
 
   private siteBucket() {

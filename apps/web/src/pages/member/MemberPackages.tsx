@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { api, php, readCache, referenceError } from "../../lib/api";
+import { api, php, readCache } from "../../lib/api";
 import { EmptyState, PageHeader, QrImage, SectionCard, SkeletonList, StatTile, StatusChip, useConfirm } from "../../components/ui";
 
 type Plan = {
@@ -31,7 +31,6 @@ export function MemberPackages() {
   const [accountName, setAccountName] = useState("");
   const [loaded, setLoaded] = useState(() => readCache("/member/plans") !== undefined);
   const [chosenId, setChosenId] = useState("");
-  const [reference, setReference] = useState("");
   const [proof, setProof] = useState<File | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
@@ -65,11 +64,6 @@ export function MemberPackages() {
       setErr("Payment proof is required");
       return;
     }
-    const invalid = referenceError(reference);
-    if (invalid) {
-      setErr(invalid);
-      return;
-    }
     confirmAction({
       title: "Submit membership payment",
       message: `Are you sure you want to submit payment for ${chosen.name}?`,
@@ -81,12 +75,10 @@ export function MemberPackages() {
         try {
           const body = new FormData();
           body.append("planId", chosen.id);
-          body.append("reference", reference.trim());
           body.append("file", proof);
           await api("/member/memberships", { method: "POST", body });
           setErr("");
           setChosenId("");
-          setReference("");
           setProof(null);
           await load();
         } catch (e) {
@@ -105,7 +97,7 @@ export function MemberPackages() {
       <PageHeader
         kicker="Membership"
         title="Membership packages"
-        description="Pay with the membership QR, then send a transaction reference and a proof photo. An admin checks it before the membership is active."
+        description="Pay with the membership QR, then send a proof photo. An admin checks it before the membership is active."
       />
       {err ? <div className="flash">{err}</div> : null}
       {notice ? <div className="okmsg">{notice}</div> : null}
@@ -157,18 +149,11 @@ export function MemberPackages() {
         <SectionCard title={`Pay for ${chosen.name}`}>
           <QrImage src={qrUrl} alt="Membership payment QR" empty="Upload your gym's real membership QR" />
           {accountName ? <p>Account name: {accountName}</p> : null}
-          <p className="muted">Send {php(chosen.pricePhp)} for {chosen.name}, then enter the reference from your receipt and a photo of the payment.</p>
-          <div className="field-grid">
-            <label className="field">
-              <span>Transaction reference number</span>
-              <input value={reference} onChange={(e) => setReference(e.target.value)} />
-              <span className="field-help">6 to 30 letters or numbers, from your GCash or bank receipt.</span>
-            </label>
-            <label className="field">
-              <span>Payment proof</span>
-              <input type="file" accept="image/*" onChange={(e) => setProof(e.target.files?.[0] || null)} />
-            </label>
-          </div>
+          <p className="muted">Send {php(chosen.pricePhp)} for {chosen.name}, then upload a photo of the payment.</p>
+          <label className="field">
+            <span>Payment proof</span>
+            <input type="file" accept="image/*" onChange={(e) => setProof(e.target.files?.[0] || null)} />
+          </label>
           <button className="btn" type="button" disabled={busy !== ""} onClick={submit}>Submit payment</button>
         </SectionCard>
       ) : null}
@@ -190,7 +175,7 @@ export function MemberPackages() {
                     <strong>{row.plan.name}</strong>
                     <StatusChip status={row.status} />
                   </div>
-                  <div className="muted">{row.reference ? `Transaction reference number ${row.reference}` : "No transaction reference number"}{row.rejectReason ? ` · ${row.rejectReason}` : ""}</div>
+                  {row.rejectReason ? <div className="muted">{row.rejectReason}</div> : null}
                 </div>
               </div>
             ))}

@@ -59,6 +59,18 @@ enum RefundRequestStatus {
   denied
 }
 
+enum CancelledBy {
+  member
+  trainer
+  system
+}
+
+enum CancellationRequestStatus {
+  pending
+  approved
+  denied
+}
+
 enum Meal {
   breakfast
   lunch
@@ -86,6 +98,7 @@ model Profile {
   fullName  String?  @map("full_name")
   phone     String?
   address   String?
+  avatarPath String? @map("avatar_path")
   goal      String   @default("Maintenance")
   darkMode  Boolean  @default(false) @map("dark_mode")
   chosenTrainerId String? @map("chosen_trainer_id") @db.Uuid
@@ -102,6 +115,8 @@ model Profile {
   announcementsCreated Announcement[]
   refundRequests       RefundRequest[]
   refundRequestsReviewed RefundRequest[] @relation("RefundRequestReviewer")
+  cancellationRequests CancellationRequest[]
+  cancellationReviews  CancellationRequest[] @relation("CancellationReviewer")
   mayaCheckouts        MayaCheckout[]
 
   @@map("profiles")
@@ -179,6 +194,7 @@ model GymSettings {
   membershipQrPath         String?  @map("membership_qr_path")
   cancellationRefundHours  Int      @default(24) @map("cancellation_refund_hours")
   noShowRefundPercent      Int      @default(25) @map("no_show_refund_percent")
+  emergencyTrainerSharePercent Int @default(0) @map("emergency_trainer_share_percent")
   paymentAccountName       String?  @map("payment_account_name")
   timezone                 String   @default("Asia/Manila")
   updatedAt     DateTime @updatedAt @map("updated_at")
@@ -303,11 +319,14 @@ model Appointment {
   memberGoal    String            @default("Maintenance") @map("member_goal")
   holdExpiresAt DateTime?         @map("hold_expires_at")
   cancelledAt   DateTime?         @map("cancelled_at")
+  cancelReason  String?           @map("cancel_reason")
+  cancelledBy   CancelledBy?      @map("cancelled_by")
   completedAt   DateTime?         @map("completed_at")
   createdAt     DateTime          @default(now()) @map("created_at")
   updatedAt     DateTime          @updatedAt @map("updated_at")
 
   payment Payment?
+  cancellationRequest CancellationRequest?
 
   @@index([trainerId, startsAt])
   @@index([memberId, status])
@@ -398,6 +417,28 @@ model RefundRequest {
   @@index([membershipId])
   @@index([reviewedById])
   @@map("refund_requests")
+}
+
+model CancellationRequest {
+  id                  String                      @id @default(uuid()) @db.Uuid
+  appointmentId       String                      @unique @map("appointment_id") @db.Uuid
+  appointment         Appointment                 @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  memberId            String                      @map("member_id") @db.Uuid
+  member              Profile                     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  reason              String
+  status              CancellationRequestStatus   @default(pending)
+  trainerSharePercent Int                         @map("trainer_share_percent")
+  refundAmountPhp     Decimal                     @map("refund_amount_php") @db.Decimal(10, 2)
+  trainerSharePhp     Decimal                     @map("trainer_share_php") @db.Decimal(10, 2)
+  denyNote            String?                     @map("deny_note")
+  reviewedById        String?                     @map("reviewed_by_id") @db.Uuid
+  reviewedBy          Profile?                    @relation("CancellationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt          DateTime?                   @map("reviewed_at")
+  createdAt           DateTime                    @default(now()) @map("created_at")
+
+  @@index([memberId, status])
+  @@index([reviewedById])
+  @@map("cancellation_requests")
 }
 
 model PendingSignup {

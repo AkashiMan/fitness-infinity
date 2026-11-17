@@ -1,7 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpException, HttpStatus, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
-import { Transform } from "class-transformer";
-import { IsIn, IsOptional, IsString, Matches, MinLength } from "class-validator";
+import { IsIn, IsInt, IsOptional, IsString, Max, Min, MinLength } from "class-validator";
 import { FoodEstimateDto, FoodLogDto } from "./food/food.dto";
 import { estimateFood } from "./food/food.estimate";
 import { estimateFromRemote, lookupPer100g } from "./food/food.lookup";
@@ -10,6 +9,7 @@ import { allowFoodEstimate, COULD_NOT_ESTIMATE, type TypedEstimate } from "./foo
 import { memoryStorage } from "multer";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
+import { CancelSessionDto } from "./booking/cancellation";
 import { BookingService, earliestBookableAt, membershipStanding } from "./booking/booking.service";
 import { catalogFoods, memberFoodLogs, MemberFoodLog, PrismaService } from "./prisma";
 import { StorageService } from "./storage";
@@ -18,24 +18,11 @@ class BookDto {
   @IsOptional() @IsString() trainerId?: string;
   @IsString() startsAt!: string;
   @IsOptional() @IsString() purpose?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(24) hours?: number;
 }
 
 class TrainerChoiceDto {
   @IsString() trainerId!: string;
-}
-
-const referencePattern = /^[A-Za-z0-9]{6,30}$/;
-const referenceMessage = "Transaction reference number must be 6 to 30 letters or numbers.";
-
-function trimReference({ value }: { value: unknown }) {
-  return typeof value === "string" ? value.trim() : value;
-}
-
-class ReferenceDto {
-  @Transform(trimReference)
-  @IsString()
-  @Matches(referencePattern, { message: referenceMessage })
-  reference!: string;
 }
 
 class RescheduleDto {
@@ -44,10 +31,6 @@ class RescheduleDto {
 
 class PurchaseDto {
   @IsString() planId!: string;
-  @Transform(trimReference)
-  @IsString()
-  @Matches(referencePattern, { message: referenceMessage })
-  reference!: string;
 }
 
 export const REFUND_REASONS = [
@@ -201,7 +184,6 @@ export class MemberController {
     @Body() body: PurchaseDto,
   ) {
     if (!file) throw new BadRequestException("Payment proof is required");
-    if (!body.reference?.trim()) throw new BadRequestException("Transaction reference number is required");
     const plan = await this.prisma.membershipPlan.findFirst({
       where: { id: body.planId, isActive: true },
     });
@@ -216,7 +198,7 @@ export class MemberController {
     if (waiting) {
       return this.prisma.membership.update({
         where: { id: waiting.id },
-        data: { reference: body.reference.trim(), proofStoragePath: uploaded.path },
+        data: { reference: null, proofStoragePath: uploaded.path },
         include: { plan: true },
       });
     }
@@ -228,7 +210,6 @@ export class MemberController {
         startsAt: now,
         endsAt: now,
         status: "pending",
-        reference: body.reference.trim(),
         proofStoragePath: uploaded.path,
       },
       include: { plan: true },
@@ -439,7 +420,11 @@ export class MemberController {
     const [rows, settings] = await Promise.all([
       this.prisma.appointment.findMany({
         where: { memberId: user.id },
-        include: { payment: { include: { refund: true } }, trainer: { include: { profile: true } } },
+        include: {
+          payment: { include: { refund: true } },
+          trainer: { include: { profile: true } },
+          cancellationRequest: true,
+        },
         orderBy: { startsAt: "desc" },
       }),
       this.prisma.gymSettings.findUniqueOrThrow({ where: { id: "default" } }),
@@ -449,12 +434,14 @@ export class MemberController {
       sessionQrUrl: this.storage.getPublicUrl(row.trainer.paymentQrPath),
       paymentAccountName: settings.paymentAccountName,
       proofUrl: this.storage.getPublicUrl(row.payment?.proofStoragePath || null),
+      cancellationRefundHours: settings.cancellationRefundHours,
+      emergencyTrainerSharePercent: settings.emergencyTrainerSharePercent,
     }));
   }
 
   @Post("appointments")
   book(@CurrentUser() user: AuthUser, @Body() body: BookDto) {
-    return this.booking.book(user.id, body.trainerId, new Date(body.startsAt), body.purpose);
+    return this.booking.book(user.id, body.trainerId, new Date(body.startsAt), body.purpose, body.hours);
   }
 
   @Post("appointments/:id/reference")
@@ -463,11 +450,10 @@ export class MemberController {
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
     @UploadedFile() file: Express.Multer.File,
-    @Body() body: ReferenceDto,
   ) {
     if (!file) throw new BadRequestException("Payment proof is required");
     const uploaded = await this.storage.uploadProof(file);
-    return this.booking.submitReference(user.id, id, body.reference, uploaded.path);
+    return this.booking.submitReference(user.id, id, uploaded.path);
   }
 
   @Post("appointments/:id/reschedule")
@@ -476,8 +462,8 @@ export class MemberController {
   }
 
   @Post("appointments/:id/cancel")
-  cancel(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    return this.booking.cancelByMember(user.id, id);
+  cancel(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: CancelSessionDto) {
+    return this.booking.cancelByMember(user.id, id, body);
   }
 }
 
