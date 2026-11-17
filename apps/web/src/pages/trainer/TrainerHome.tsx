@@ -10,13 +10,20 @@ export function TrainerHome() {
   const name = me.fullName?.split(" ")[0] || "Trainer";
   const [d, setD] = useState<any>(() => readCache("/trainer/overview") ?? null);
   const [rows, setRows] = useState<any[]>(() => readCache<any[]>("/trainer/appointments") ?? []);
+  const [notes, setNotes] = useState<any[]>(() => readCache<any[]>("/trainer/announcements") ?? []);
+  const [notesReady, setNotesReady] = useState(() => readCache("/trainer/announcements") !== undefined);
   useEffect(() => {
     api("/trainer/overview").then(setD).catch(() => undefined);
     api<any[]>("/trainer/appointments").then(setRows).catch(() => undefined);
+    api<any[]>("/trainer/announcements").then((next) => { setNotes(next); setNotesReady(true); }).catch(() => setNotesReady(true));
   }, []);
   const waiting = rows.filter((row) => row.status === "verifying");
-  const upcoming = rows.filter((row) => row.status === "approved" && new Date(row.startsAt) >= new Date());
-  const today = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  const todayKey = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
+  const todaySessions = rows.filter((row) => {
+    const key = new Date(row.startsAt).toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
+    return key === todayKey && !["cancelled", "expired"].includes(row.status);
+  });
+  const today = new Date().toLocaleDateString("en-US", { timeZone: "Asia/Manila", weekday: "long", day: "numeric", month: "long" });
   const shift = d?.trainer ? `${d.trainer.shiftStart}–${d.trainer.shiftEnd}` : "—";
 
   return (
@@ -29,23 +36,58 @@ export function TrainerHome() {
         <StatTile label="Shift" value={shift} hint="Members book inside your windows" to="/trainer/availability" />
       </div>
       )}
-      <SectionCard title="Sessions that need you" action={<Link className="section-link" to="/trainer/appointments">View all</Link>}>
-        {!d && rows.length === 0 ? (
-          <SkeletonList rows={3} />
-        ) : waiting.length === 0 && upcoming.length === 0 ? (
-          <EmptyState title="Nothing waiting" description="Session payments members submit, and upcoming approved sessions, will appear here." />
+      <div className="section-grid two">
+        <SectionCard title="Today's sessions" action={<Link className="section-link" to="/trainer/appointments">View all</Link>}>
+          {!d && rows.length === 0 ? <SkeletonList rows={3} /> : todaySessions.length === 0 ? (
+            <EmptyState title="No sessions today" description="Approved and pending sessions for today will show up here." />
+          ) : (
+            <div className="list-stack">
+              {todaySessions.map((row) => (
+                <div className="list-row" key={row.id}>
+                  <div className="session-main">
+                    <div className="session-head">
+                      <strong>{row.member.fullName || row.member.email}</strong>
+                      <StatusChip status={row.status} />
+                    </div>
+                    <div className="muted">{fmt(row.startsAt)} – {fmt(row.endsAt, "h:mm a")}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </SectionCard>
+        <SectionCard title="Sessions needing action">
+          {!d && rows.length === 0 ? <SkeletonList rows={2} /> : waiting.length === 0 ? (
+            <EmptyState title="Nothing waiting" description="Session payments members submit will appear here." />
+          ) : (
+            <div className="list-stack">
+              {waiting.map((row) => (
+                <div className="list-row" key={row.id}>
+                  <div className="session-main">
+                    <div className="session-head">
+                      <strong>{row.member.fullName || row.member.email}</strong>
+                      <StatusChip status={row.status} />
+                    </div>
+                    <div className="muted">{fmt(row.startsAt)} – {fmt(row.endsAt, "h:mm a")}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </SectionCard>
+      </div>
+      <SectionCard title="Announcements">
+        {!notesReady ? <SkeletonList rows={2} /> : notes.length === 0 ? (
+          <EmptyState title="No announcements" description="Notes from the gym will show up here." />
         ) : (
           <div className="list-stack">
-            {(waiting.length ? waiting : upcoming).slice(0, 6).map((row) => (
-              <div className="list-row" key={row.id}>
-                <div className="session-main">
-                  <div className="session-head">
-                    <strong>{row.member.fullName || row.member.email}</strong>
-                    <StatusChip status={row.status} />
-                  </div>
-                  <div className="muted">{fmt(row.startsAt)}</div>
+            {notes.map((note) => (
+              <article className="list-row" key={note.id}>
+                <div>
+                  <strong>{note.title}</strong>
+                  <p className="muted">{note.body}</p>
                 </div>
-              </div>
+              </article>
             ))}
           </div>
         )}

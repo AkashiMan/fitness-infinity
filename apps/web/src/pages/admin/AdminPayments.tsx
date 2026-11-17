@@ -1,23 +1,34 @@
 import { useEffect, useState } from "react";
 import { api, php, readCache } from "../../lib/api";
-import { EmptyState, PageHeader, SectionCard, SkeletonList, SkeletonTable, StatusChip, useConfirm } from "../../components/ui";
+import { pesoCents } from "../../lib/emergencyShare";
+import { fmt } from "../../lib/time";
+import { EmptyState, Modal, PageHeader, SectionCard, SkeletonList, SkeletonTable, StatusChip, useConfirm } from "../../components/ui";
 
 export function AdminPayments() {
   const [memberships, setMemberships] = useState<any[]>(() => readCache<any[]>("/admin/memberships") ?? []);
   const [payments, setPayments] = useState<any[]>(() => readCache<any[]>("/admin/payments") ?? []);
   const [ready, setReady] = useState(() => readCache("/admin/memberships") !== undefined && readCache("/admin/payments") !== undefined);
+  const [requests, setRequests] = useState<any[]>([]);
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const [denyNote, setDenyNote] = useState("");
   const [err, setErr] = useState("");
   const confirmAction = useConfirm();
 
   async function load() {
-    const [plans, txs] = await Promise.all([api<any[]>("/admin/memberships"), api<any[]>("/admin/payments")]);
+    const [plans, txs, cancellations] = await Promise.all([
+      api<any[]>("/admin/memberships"),
+      api<any[]>("/admin/payments"),
+      api<any[]>("/admin/cancellation-requests"),
+    ]);
     setMemberships(plans);
     setPayments(txs);
+    setRequests(cancellations);
     setReady(true);
   }
   useEffect(() => { load().catch((e) => { setErr(e.message); setReady(true); }); }, []);
 
-  const waiting = memberships.filter((row) => row.status === "pending");
+  const waiting = memberships.filter((row) => row.status === "pending" && row.proofStoragePath);
+  const review = requests.find((row) => row.id === reviewId) || null;
   const refunds = [
     ...payments.filter((row) => row.refund).map((row) => ({
       id: row.refund.id,
@@ -38,18 +49,19 @@ export function AdminPayments() {
   ].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 
   return (
-    <div className="page-shell">
+    <div className="page-shell page-fill">
       <PageHeader
         title="Payments and refunds"
-        description="Review membership package payments. Session payments are reviewed by the trainer. Mark a queued refund as sent once the gym has paid it."
+        description="Proof photos wait here. Session payments are reviewed by the trainer."
       />
       {err ? <div className="flash">{err}</div> : null}
       <SectionCard title="Membership payments">
         {!ready ? <SkeletonTable rows={4} cols={5} /> : waiting.length === 0 ? (
-          <EmptyState title="Nothing to review" description="Members submit a reference and proof from Packages." />
+          <EmptyState title="Nothing to review" description="Members submit a payment proof from Packages." />
         ) : (
+          <div className="data-scroll">
           <table>
-            <thead><tr><th>Member</th><th>Package</th><th>Reference</th><th>Proof</th><th></th></tr></thead>
+            <thead><tr><th>Member</th><th>Package</th><th>Transaction reference number</th><th>Proof</th><th></th></tr></thead>
             <tbody>
               {waiting.map((row) => (
                 <tr key={row.id}>
@@ -83,18 +95,98 @@ export function AdminPayments() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </SectionCard>
+      <SectionCard title="Cancellation requests">
+        {!ready ? <SkeletonList rows={2} /> : requests.length === 0 ? (
+          <EmptyState title="No cancellation requests" description="An emergency cancellation inside the refund window waits here." />
+        ) : (
+          <div className="data-scroll">
+            <div className="list-stack">
+              {requests.map((row) => (
+                <div className="list-row" key={row.id}>
+                  <div>
+                    <strong>{row.member.fullName || row.member.email}</strong>
+                    <div className="muted">{fmt(row.appointment.startsAt)} · {row.reason}</div>
+                    <div className="muted">Refund {pesoCents(row.refundAmountPhp)} · Trainer share {pesoCents(row.trainerSharePhp)}</div>
+                  </div>
+                  <div className="row">
+                    <StatusChip status={row.status} />
+                    {row.status === "pending" ? (
+                      <button className="btn" type="button" onClick={() => { setReviewId(row.id); setDenyNote(""); }}>Review</button>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </SectionCard>
+      <Modal
+        open={Boolean(review)}
+        title="Cancellation request"
+        onClose={() => setReviewId(null)}
+        dirty={denyNote.trim().length > 0}
+        footer={review?.status === "pending" ? (
+          <>
+            <button className="btn success" type="button" onClick={async () => {
+              if (!review) return;
+              try {
+                await api(`/admin/cancellation-requests/${review.id}/approve`, { method: "POST" });
+                setReviewId(null);
+                setErr("");
+                await load();
+              } catch (e) {
+                setErr(e instanceof Error ? e.message : "Could not approve");
+              }
+            }}>Approve</button>
+            <button className="btn danger" type="button" onClick={async () => {
+              if (!review) return;
+              try {
+                await api(`/admin/cancellation-requests/${review.id}/deny`, {
+                  method: "POST",
+                  body: JSON.stringify({ denyNote: denyNote.trim() || undefined }),
+                });
+                setReviewId(null);
+                setDenyNote("");
+                setErr("");
+                await load();
+              } catch (e) {
+                setErr(e instanceof Error ? e.message : "Could not deny");
+              }
+            }}>Deny</button>
+          </>
+        ) : (
+          <button className="btn secondary" type="button" onClick={() => setReviewId(null)}>Close</button>
+        )}
+      >
+        {review ? (
+          <>
+            <p>{review.member.fullName || review.member.email}</p>
+            <p className="muted">{fmt(review.appointment.startsAt)}</p>
+            <p>{review.reason}</p>
+            <p>Refund {pesoCents(review.refundAmountPhp)}. Trainer share {pesoCents(review.trainerSharePhp)}.</p>
+            {review.status === "pending" ? (
+              <label className="field">
+                <span>Deny note</span>
+                <textarea value={denyNote} maxLength={300} onChange={(e) => setDenyNote(e.target.value)} />
+              </label>
+            ) : null}
+          </>
+        ) : null}
+      </Modal>
       <SectionCard title="Refunds">
         {!ready ? <SkeletonList rows={3} /> : refunds.length === 0 ? (
           <EmptyState title="No refunds" description="Refunded packages, cancelled sessions, and no-shows that qualify will queue a refund here." />
         ) : (
+          <div className="data-scroll">
           <div className="list-stack">
             {refunds.map((row) => (
               <div className="list-row" key={row.id}>
                 <div>
-                  <strong>{row.name}</strong>
-                  <div className="muted">{php(row.amountPhp)} · {row.reason}</div>
+                  <strong>Owed to {row.name}</strong>
+                  <div className="muted">{php(row.amountPhp)} · Why: {row.reason}</div>
                 </div>
                 <div className="row">
                   <StatusChip status={row.status} />
@@ -111,6 +203,7 @@ export function AdminPayments() {
                 </div>
               </div>
             ))}
+          </div>
           </div>
         )}
       </SectionCard>

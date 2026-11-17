@@ -3,7 +3,7 @@ import { Link, useOutletContext } from "react-router-dom";
 import { Me } from "../../App";
 import { api, php, readCache } from "../../lib/api";
 import { fmt } from "../../lib/time";
-import { EmptyState, PageHeader, SectionCard, SkeletonList, SkeletonStats, SkeletonText, StatTile, StatusChip, greeting, useConfirm } from "../../components/ui";
+import { EmptyState, PageHeader, QrImage, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, greeting, useConfirm } from "../../components/ui";
 
 export function MemberHome() {
   const me = useOutletContext<Me>();
@@ -11,6 +11,7 @@ export function MemberHome() {
   const [d, setD] = useState<any>(() => readCache("/member/overview") ?? null);
   const [bookings, setBookings] = useState<any[]>(() => readCache<any[]>("/member/appointments") ?? []);
   const [reason, setReason] = useState("");
+  const [detail, setDetail] = useState("");
   const [account, setAccount] = useState("");
   const [err, setErr] = useState("");
   const confirmAction = useConfirm();
@@ -27,25 +28,28 @@ export function MemberHome() {
   const openRequest = Boolean(request && request.status === "pending" && m && request.membershipId === m.id);
   const canRequest = eligible && !openRequest;
   const open = bookings.filter((booking) => !["cancelled", "expired", "completed", "no_show"].includes(booking.status));
+  const next = [...open].sort((a, b) => +new Date(a.startsAt) - +new Date(b.startsAt))[0];
+  const daysLeft = m?.status === "active" && m.endsAt
+    ? Math.max(0, Math.ceil((new Date(m.endsAt).getTime() - Date.now()) / 86400000))
+    : null;
   const today = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 
   return (
     <div className="page-shell">
       <PageHeader kicker={greeting()} title={name} description={today} />
       {err ? <div className="flash">{err}</div> : null}
-      {!d ? <SkeletonStats count={3} /> : (
+      {!d ? <SkeletonStats count={2} /> : (
       <div className="stat-grid">
-        <StatTile label="Open bookings" value={d ? open.length : "—"} hint="Still on your schedule" to="/member/bookings" />
-        <StatTile label="Session fee" value={d ? php(d.sessionFeePhp) : "—"} hint="Per booked hour" to="/member/calendar" />
+        <StatTile label="Walk-in fee" value={d ? php(d.sessionFeePhp) : "—"} />
         <StatTile label="Membership" value={d ? (m ? m.status : "None") : "—"} hint={m ? m.plan.name : "Buy a package for admin review"} to="/member/packages" />
       </div>
       )}
       {!d ? null : (d.bookingGate ?? (d.canBook ? "active" : "none")) === "active" ? (
-        <Link className="action-tile" to="/member/calendar">
+        <Link className="action-tile" to="/member/book">
           <span className="action-tile-icon">+</span>
           <span>
             <div className="action-tile-title">Book a session</div>
-            <div className="action-tile-hint">Pick a date, then a time. The trainer reviews the session payment.</div>
+            <div className="action-tile-hint">Choose a trainer, a date, and the hours you want, then pay with that trainer's QR.</div>
           </span>
         </Link>
       ) : (d.bookingGate ?? (d.canBook ? "active" : "none")) === "pending" ? (
@@ -76,16 +80,32 @@ export function MemberHome() {
                   <strong>{m.plan.name}</strong>
                   <StatusChip status={m.status} />
                 </div>
-                <div className="muted">{fmt(m.startsAt, "MMM d")} – {fmt(m.endsAt, "MMM d, yyyy")}</div>
+                <div className="muted">{fmt(m.startsAt, "MMM d")} – {fmt(m.endsAt, "MMM d, yyyy")}{daysLeft != null ? ` · ${daysLeft} days remaining` : ""}</div>
               </div>
             </div>
           ) : (
             <EmptyState title="No membership on file" description="Choose a package and submit payment. Admin reviews it before you can book." />
           )}
         </SectionCard>
-        <SectionCard title="Membership QR">
-          {!d ? <SkeletonText lines={3} /> : d.membershipQrUrl ? <img className="qr" src={d.membershipQrUrl} alt="Membership payment QR" /> : <EmptyState title="No membership QR yet" description="Admin uploads this QR for package payments." />}
-        </SectionCard>
+        {next ? (
+          <SectionCard title="Next booked session">
+            <div className="list-row">
+              <div className="session-main">
+                <div className="session-head">
+                  <strong>{fmt(next.startsAt)} – {fmt(next.endsAt, "h:mm a")}</strong>
+                  <StatusChip status={next.status} />
+                </div>
+                <div className="muted">{next.trainer?.profile?.fullName || next.purpose || "Session"}</div>
+              </div>
+            </div>
+          </SectionCard>
+        ) : null}
+        {d?.membershipQrUrl ? (
+          <SectionCard title="Membership QR">
+            <QrImage src={d.membershipQrUrl} alt="Membership payment QR" empty="Upload your gym's real payment QR" />
+            {d.paymentAccountName ? <p>Account name: {d.paymentAccountName}</p> : null}
+          </SectionCard>
+        ) : null}
       </div>
       <SectionCard title="Refund request">
         {!d ? <SkeletonList rows={2} /> : (
@@ -94,10 +114,10 @@ export function MemberHome() {
               <div className="list-row" style={{ marginBottom: canRequest || !eligible ? 14 : 0 }}>
                 <div className="session-main">
                   <div className="session-head">
-                    <strong>{request.membership?.plan?.name || "Package"} · {php(request.amountPhp)}</strong>
+                    <strong>Owed to you · {php(request.amountPhp)}</strong>
                     <StatusChip status={request.status} />
                   </div>
-                  <p className="muted">{request.reason}</p>
+                  <p className="muted">Why: {request.reason}</p>
                   {request.status === "denied" && request.denyNote ? <p className="muted">Admin note: {request.denyNote}</p> : null}
                   {request.status === "approved" ? <p className="muted">The gym will send the refund to the account you provided.</p> : null}
                 </div>
@@ -105,33 +125,49 @@ export function MemberHome() {
             ) : null}
             {canRequest ? (
               <>
-                <label className="field">
-                  <span>Reason for refund</span>
-                  <textarea value={reason} onChange={(e) => setReason(e.target.value)} required />
+                <div className="field-grid">
+                <label className="field wide">
+                  <span>Why you want a refund</span>
+                  <select value={reason} onChange={(e) => { setReason(e.target.value); setErr(""); }}>
+                    <option value="">Choose a reason</option>
+                    {(d.refundReasons || []).map((item: string) => <option key={item} value={item}>{item}</option>)}
+                  </select>
                 </label>
-                <label className="field">
-                  <span>Refund account details</span>
-                  <textarea value={account} onChange={(e) => setAccount(e.target.value)} placeholder="Bank account or GCash number and name" required />
+                {reason === "Other" ? (
+                  <label className="field wide">
+                    <span>Tell us a bit more</span>
+                    <textarea rows={3} value={detail} onChange={(e) => setDetail(e.target.value)} required />
+                  </label>
+                ) : null}
+                <label className="field wide">
+                  <span>Account the gym should pay</span>
+                  <textarea rows={3} value={account} onChange={(e) => setAccount(e.target.value)} placeholder="Bank account or GCash number and name" required />
                 </label>
+                </div>
                 <button className="btn" type="button" onClick={() => {
-                  const trimmedReason = reason.trim();
                   const trimmedAccount = account.trim();
-                  if (!trimmedReason || !trimmedAccount) {
-                    setErr("Reason and refund account details are required");
+                  const trimmedDetail = detail.trim();
+                  if (!reason || !trimmedAccount || (reason === "Other" && !trimmedDetail)) {
+                    setErr(reason === "Other" && !trimmedDetail ? "Tell us a bit more about why you want a refund" : "Choose a reason and add the refund account details");
                     return;
                   }
                   confirmAction({
                     title: "Request refund",
-                    message: `Are you sure you want to request a refund of ${php(m.plan.pricePhp)} for ${m.plan.name}?`,
+                    message: `Are you sure you want to request a refund of ${php(m.plan.pricePhp)} for ${m.plan.name}? Reason: ${reason === "Other" ? trimmedDetail : reason}.`,
                     confirmLabel: "Submit request",
                     tone: "primary",
                     success: "Refund request submitted",
                     run: async () => {
                       await api("/member/refund-requests", {
                         method: "POST",
-                        body: JSON.stringify({ reason: trimmedReason, accountDetails: trimmedAccount }),
+                        body: JSON.stringify({
+                          reason,
+                          detail: reason === "Other" ? trimmedDetail : undefined,
+                          accountDetails: trimmedAccount,
+                        }),
                       });
                       setReason("");
+                      setDetail("");
                       setAccount("");
                       setErr("");
                       await loadOverview();

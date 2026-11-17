@@ -64,7 +64,8 @@ async function authorizedFetch(path: string, init: RequestInit, retry: boolean):
   if (!(init.body instanceof FormData) && !headers.has("Content-Type") && init.body) {
     headers.set("Content-Type", "application/json");
   }
-  const res = await fetch(`/api${path}`, { ...init, headers, cache: "no-store" });
+  const apiOrigin = String(import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
+  const res = await fetch(`${apiOrigin}/api${path}`, { ...init, headers, cache: "no-store" });
   if (res.status === 401 && !retry) {
     const { data } = await supabase.auth.getSession();
     current = data.session;
@@ -113,5 +114,8 @@ async function requestJson<T>(path: string, init: RequestInit): Promise<T> {
   return json as T;
 }
 
-export const php = (n: number | string) =>
-  `₱${Number(n).toLocaleString("en-PH", { minimumFractionDigits: 0 })}`;
+export const php = (n: number | string) => {
+  const value = typeof n === "number" ? n : Number(n);
+  if (!Number.isFinite(value)) return "₱—";
+  return `₱${value.toLocaleString("en-PH", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+};

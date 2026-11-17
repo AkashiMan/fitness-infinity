@@ -5,7 +5,12 @@
       "root": "apps/api",
       "framework": "nestjs",
       "installCommand": "npm install --prefix ../.. --include=dev",
-      "buildCommand": "npm run db:generate --prefix ../.. && npm run build --prefix ../.. -w @fitness-infinity/api"
+      "buildCommand": "npm run db:generate --prefix ../.. && npm run build --prefix ../.. -w @fitness-infinity/api",
+      "functions": {
+        "src/main.ts": {
+          "includeFiles": "{src/generated/query_compiler_bg.js,src/generated/query_compiler_bg.wasm,generated/query_compiler_bg.js,generated/query_compiler_bg.wasm}"
+        }
+      }
     },
     "web": {
       "root": "apps/web",

@@ -1,29 +1,41 @@
 import { useEffect, useState } from "react";
 import { api, php, readCache } from "../../lib/api";
+import { pesoCents } from "../../lib/emergencyShare";
 import { fmt } from "../../lib/time";
-import { EmptyState, PageHeader, SectionCard, SkeletonList, StatusChip, useConfirm } from "../../components/ui";
+import { EmptyState, Modal, PageHeader, SectionCard, SkeletonList, StatusChip } from "../../components/ui";
 
 export function TrainerAppointments() {
   const [rows, setRows] = useState<any[]>(() => readCache<any[]>("/trainer/appointments") ?? []);
   const [err, setErr] = useState("");
   const [loaded, setLoaded] = useState(() => readCache("/trainer/appointments") !== undefined);
-  const confirmAction = useConfirm();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [note, setNote] = useState("");
   async function load() {
     setRows(await api<any[]>("/trainer/appointments"));
     setLoaded(true);
   }
   useEffect(() => { load().catch((e) => setErr(e.message)); }, []);
 
+  const selected = rows.find((row) => row.id === openId) || null;
+  const noteOk = note.trim().length >= 5 && note.trim().length <= 300;
+
+  function openReview(row: { id: string }) {
+    setOpenId(row.id);
+    setNote("");
+    setErr("");
+  }
+
   async function act(path: string, approve?: boolean, reason?: string) {
     try {
       await api(path, {
         method: "POST",
-        body: approve === undefined ? undefined : JSON.stringify({ approve, reason: approve ? undefined : reason || undefined }),
+        body: approve === undefined ? undefined : JSON.stringify({ approve, reason: approve ? undefined : reason }),
       });
       setErr("");
+      setOpenId(null);
+      setNote("");
       await load();
-    }
-    catch (e) {
+    } catch (e) {
       const message = e instanceof Error ? e.message : "Failed";
       setErr(message);
       throw new Error(message);
@@ -32,84 +44,89 @@ export function TrainerAppointments() {
 
   return (
     <div className="page-shell">
-      <PageHeader kicker="Sessions" title="Appointments" description="Review the member's session payment. After you verify it, complete the session or mark a no-show." />
-      {err ? <div className="flash">{err}</div> : null}
+      <PageHeader kicker="Sessions" title="Appointments" description="Member bookings appear here. Open one to accept the session, or reject it with a reason." />
+      {err && !selected ? <div className="flash">{err}</div> : null}
       <SectionCard title="Sessions">
         {!loaded ? (
           <SkeletonList rows={4} />
         ) : rows.length === 0 ? (
           <EmptyState title="No appointments" description="Member bookings assigned to you will appear here." />
         ) : (
+          <div className="data-scroll">
           <div className="list-stack">
             {rows.map((a) => (
-              <article className="list-row session-card" key={a.id}>
+              <button className="list-row session-card" type="button" key={a.id} onClick={() => openReview(a)}>
                 <div className="session-main">
                   <div className="session-head">
-                    <strong>{fmt(a.startsAt)}</strong>
+                    <strong>{fmt(a.startsAt)} – {fmt(a.endsAt, "h:mm a")}</strong>
                     <StatusChip status={a.status} />
                   </div>
-                  <p className="muted">{a.member.fullName || a.member.email} · {a.purpose} · goal {a.memberGoal}</p>
-                  <p className="muted">Payment {a.payment?.status} · {php(a.payment?.amountPhp || 0)}{a.payment?.reference ? ` · ref ${a.payment.reference}` : ""}</p>
-                  {a.proofUrl ? <p><a href={a.proofUrl} target="_blank" rel="noreferrer">Open payment proof</a></p> : null}
-                  <div className="row">
-                    {a.status === "verifying" ? (
-                      <>
-                        <button className="btn success" onClick={() => confirmAction({
-                          title: "Verify payment",
-                          message: "Are you sure you want to approve this payment?",
-                          confirmLabel: "Verify",
-                          tone: "success",
-                          success: "Payment verified",
-                          run: () => act(`/trainer/appointments/${a.id}/review`, true),
-                        })}>Verify payment</button>
-                        <button className="btn danger" onClick={() => confirmAction({
-                          title: "Reject payment",
-                          message: "Are you sure you want to reject this payment?",
-                          confirmLabel: "Reject",
-                          tone: "danger",
-                          reason: true,
-                          success: "Payment rejected",
-                          run: (reason) => act(`/trainer/appointments/${a.id}/review`, false, reason),
-                        })}>Reject payment</button>
-                      </>
-                    ) : null}
-                    {a.status === "approved" ? (
-                      <>
-                        <button className="btn" onClick={() => confirmAction({
-                          title: "Complete session",
-                          message: "Are you sure you want to mark this session as completed?",
-                          confirmLabel: "Complete",
-                          tone: "success",
-                          success: "Session completed",
-                          run: () => act(`/trainer/appointments/${a.id}/complete`),
-                        })}>Complete</button>
-                        <button className="btn secondary" onClick={() => confirmAction({
-                          title: "Mark no-show",
-                          message: "Are you sure you want to mark this session as a no-show?",
-                          confirmLabel: "Mark no-show",
-                          tone: "danger",
-                          success: "No-show recorded",
-                          run: () => act(`/trainer/appointments/${a.id}/no-show`),
-                        })}>No-show refund</button>
-                      </>
-                    ) : null}
-                    {!["completed", "cancelled", "expired", "no_show"].includes(a.status) ? (
-                      <button className="btn danger" onClick={() => confirmAction({
-                        title: "Cancel session",
-                        message: "Are you sure you want to cancel this session?",
-                        confirmLabel: "Cancel session",
-                        tone: "danger",
-                        success: "Session cancelled",
-                        run: () => act(`/trainer/appointments/${a.id}/cancel`),
-                      })}>Cancel</button>
-                    ) : null}
-                  </div>
+                  <div className="muted">{a.member.fullName || a.member.email} · {a.purpose} · goal {a.memberGoal}</div>
+                  <div className="muted">Payment {a.payment?.status} · {php(a.payment?.amountPhp || 0)}</div>
+                  {a.status === "verifying" ? <div>Ready for review</div> : null}
                 </div>
-              </article>
+              </button>
             ))}
+          </div>
           </div>
         )}
       </SectionCard>
+      <Modal
+        open={Boolean(selected)}
+        title="Review booking"
+        dirty={note.trim().length > 0}
+        onClose={() => { setOpenId(null); setNote(""); setErr(""); }}
+        footer={selected ? (
+          <>
+            {selected.status === "verifying" ? (
+              <>
+                <button className="btn success" type="button" onClick={() => act(`/trainer/appointments/${selected.id}/review`, true)}>Accept session</button>
+                <button className="btn danger" type="button" disabled={!noteOk} onClick={() => act(`/trainer/appointments/${selected.id}/review`, false, note.trim())}>Reject session</button>
+              </>
+            ) : null}
+            {selected.status === "approved" ? (
+              <>
+                <button className="btn" type="button" onClick={() => act(`/trainer/appointments/${selected.id}/complete`)}>Complete</button>
+                <button className="btn secondary" type="button" onClick={() => act(`/trainer/appointments/${selected.id}/no-show`)}>Mark no-show</button>
+              </>
+            ) : null}
+            {!["completed", "cancelled", "expired", "no_show", "verifying"].includes(selected.status) ? (
+              <button className="btn danger" type="button" onClick={() => act(`/trainer/appointments/${selected.id}/cancel`)}>Cancel session</button>
+            ) : null}
+            <button className="btn quiet" type="button" onClick={() => { setOpenId(null); setNote(""); setErr(""); }}>Close</button>
+          </>
+        ) : null}
+      >
+        {selected ? (
+          <>
+            {err ? <div className="flash">{err}</div> : null}
+            <div className="review-person">
+              {selected.memberAvatarUrl ? <img className="profile-photo" src={selected.memberAvatarUrl} alt="" /> : null}
+              <div>
+                <strong>{selected.member.fullName || selected.member.email}</strong>
+                <p className="muted">{fmt(selected.startsAt)} – {fmt(selected.endsAt, "h:mm a")}</p>
+              </div>
+              <StatusChip status={selected.status} />
+            </div>
+            <p>{selected.purpose}</p>
+            <p className="muted">Goal {selected.memberGoal}</p>
+            <p className="muted">Payment {selected.payment?.status || "none"} · {php(selected.payment?.amountPhp || 0)}</p>
+            {selected.proofUrl ? <img className="review-proof" src={selected.proofUrl} alt="Payment proof" /> : null}
+            {selected.status === "awaiting_payment" ? <p>No payment proof yet. You can accept or reject this session after the member sends proof.</p> : null}
+            {selected.status === "verifying" ? (
+              <label className="field">
+                <span>Reason for rejecting</span>
+                <textarea rows={4} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Tell the member why this booking is rejected" />
+                <span className="field-help">Required only when you reject. 5 to 300 characters.</span>
+              </label>
+            ) : null}
+            {selected.cancelReason || selected.payment?.rejectReason ? <p>Reason: {selected.cancelReason || selected.payment.rejectReason}</p> : null}
+            {selected.status === "cancelled" && (selected.cancellationRequest || Number(selected.trainerSharePhp) > 0) ? (
+              <p className="muted">{selected.cancellationRequest?.status === "pending" ? "Share if approved" : "Your share"} {pesoCents(selected.trainerSharePhp)}</p>
+            ) : null}
+          </>
+        ) : null}
+      </Modal>
     </div>
   );
 }

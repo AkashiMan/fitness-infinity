@@ -3,18 +3,21 @@
   <head>
     <script>
       try {
-        if (localStorage.getItem("fi-color-scheme") === "dark") document.documentElement.classList.add("dark");
+        if (localStorage.getItem("fi-color-scheme") !== "light") document.documentElement.classList.add("dark");
       } catch (e) {}
     </script>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0A0F1E" />
+    <style>
+      html, body, #root { background: #0A0F1E; color: #F4F4F4; }
+      html:not(.dark) body, html:not(.dark) #root { background: #F4F4F4; color: #1E1E1E; }
+    </style>
     <title>Fitness Infinity</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="description" content="Fitness Infinity gym. Membership plans, trainers, and contact." />
+    <meta property="og:title" content="Fitness Infinity" />
+    <meta property="og:description" content="Fitness Infinity gym. Membership plans, trainers, and contact." />
+    <meta property="og:type" content="website" />
   </head>
   <body>
     <div id="root"></div>

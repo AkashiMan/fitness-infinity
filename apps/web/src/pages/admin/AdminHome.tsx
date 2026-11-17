@@ -68,10 +68,10 @@ export function AdminHome() {
               <article className="list-row" key={row.id} style={{ alignItems: "flex-start" }}>
                 <div className="session-main">
                   <div className="session-head">
-                    <strong>{row.member.fullName || row.member.email}</strong>
+                    <strong>Owed to {row.member.fullName || row.member.email}</strong>
                     <StatusChip status={row.status} />
                   </div>
-                  <div className="muted">{row.membership.plan.name} · {php(row.amountPhp)}</div>
+                  <div className="muted">{php(row.amountPhp)} · {row.membership.plan.name} · Why: {row.reason}</div>
                   {openId === row.id ? (
                     <div style={{ marginTop: 10 }}>
                       <p><strong>Reason.</strong> {row.reason}</p>
@@ -81,7 +81,7 @@ export function AdminHome() {
                         <div className="row">
                           <button className="btn success" type="button" onClick={() => confirmAction({
                             title: "Approve refund",
-                            message: `Are you sure you want to approve this refund of ${php(row.amountPhp)}? The package will end. Send the money to the account shown here.`,
+                            message: `Are you sure you want to approve this refund of ${php(row.amountPhp)}? The package will end and the amount will be queued. Send the money to the account shown here.`,
                             confirmLabel: "Approve",
                             tone: "success",
                             success: "Refund approved",

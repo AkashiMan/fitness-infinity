@@ -1,42 +1,103 @@
 import { useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { api, php, readCache } from "../../lib/api";
-import { EmptyState, PageHeader, SectionCard, SkeletonList, StatTile, StatusChip } from "../../components/ui";
+import { EmptyState, PageHeader, QrImage, SectionCard, SkeletonList, StatTile, StatusChip, useConfirm } from "../../components/ui";
+
+type Plan = {
+  id: string;
+  name: string;
+  description: string | null;
+  pricePhp: number;
+  durationDays: number;
+  benefits?: string[];
+};
+
+type MembershipRow = {
+  id: string;
+  status: string;
+  planId: string;
+  reference: string | null;
+  proofStoragePath: string | null;
+  rejectReason: string | null;
+  plan: { name: string };
+};
 
 export function MemberPackages() {
-  const navigate = useNavigate();
   const location = useLocation();
   const notice = (location.state as { msg?: string } | null)?.msg || "";
-  const [plans, setPlans] = useState<any[]>(() => readCache<any[]>("/member/plans") ?? []);
-  const [rows, setRows] = useState<any[]>(() => readCache<any[]>("/member/memberships") ?? []);
+  const [plans, setPlans] = useState<Plan[]>(() => readCache<Plan[]>("/member/plans") ?? []);
+  const [rows, setRows] = useState<MembershipRow[]>(() => readCache<MembershipRow[]>("/member/memberships") ?? []);
+  const [qrUrl, setQrUrl] = useState<string | null>(null);
+  const [accountName, setAccountName] = useState("");
   const [loaded, setLoaded] = useState(() => readCache("/member/plans") !== undefined);
+  const [chosenId, setChosenId] = useState("");
+  const [proof, setProof] = useState<File | null>(null);
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState("");
+  const confirmAction = useConfirm();
 
   async function load() {
-    const [list, mine] = await Promise.all([
-      api<any[]>("/member/plans"),
-      api<any[]>("/member/memberships"),
+    const [list, mine, overview] = await Promise.all([
+      api<Plan[]>("/member/plans"),
+      api<MembershipRow[]>("/member/memberships"),
+      api<{ membershipQrUrl: string | null; paymentAccountName: string | null }>("/member/overview"),
     ]);
     setPlans(list);
     setRows(mine);
+    setQrUrl(overview.membershipQrUrl);
+    setAccountName(overview.paymentAccountName || "");
     setLoaded(true);
   }
   useEffect(() => { load().catch((e) => setErr(e.message)); }, []);
 
-  const waiting = rows.some((row) => row.status === "pending");
+  const proofWaiting = rows.some((row) => row.status === "pending" && row.proofStoragePath);
+  const openPlanId = rows.find((row) => row.status === "pending" && !row.proofStoragePath)?.planId;
   const featuredId = useMemo(() => {
-    const sorted = [...plans].sort((a, b) => a.durationDays - b.durationDays);
-    if (!sorted.length) return null;
-    return sorted[Math.floor((sorted.length - 1) / 2)].id;
+    const quarterly = plans.find((plan) => String(plan.name).toLowerCase() === "quarterly");
+    return quarterly?.id ?? null;
   }, [plans]);
   const current = rows.find((row) => row.status === "active") || rows[0];
+  const chosen = plans.find((plan) => plan.id === chosenId) || null;
+
+  function submit() {
+    if (!chosen || !proof) {
+      setErr("Payment proof is required");
+      return;
+    }
+    confirmAction({
+      title: "Submit membership payment",
+      message: `Are you sure you want to submit payment for ${chosen.name}?`,
+      confirmLabel: "Submit",
+      tone: "primary",
+      success: "Payment submitted",
+      run: async () => {
+        setBusy(chosen.id);
+        try {
+          const body = new FormData();
+          body.append("planId", chosen.id);
+          body.append("file", proof);
+          await api("/member/memberships", { method: "POST", body });
+          setErr("");
+          setChosenId("");
+          setProof(null);
+          await load();
+        } catch (e) {
+          const message = e instanceof Error ? e.message : "Could not submit this payment";
+          setErr(message);
+          throw new Error(message);
+        } finally {
+          setBusy("");
+        }
+      },
+    });
+  }
 
   return (
     <div className="page-shell">
       <PageHeader
         kicker="Membership"
         title="Membership packages"
-        description="Choose a plan to pay. The reference and payment proof are on the next page."
+        description="Pay with the membership QR, then send a proof photo. An admin checks it before the membership is active."
       />
       {err ? <div className="flash">{err}</div> : null}
       {notice ? <div className="okmsg">{notice}</div> : null}
@@ -52,6 +113,7 @@ export function MemberPackages() {
         <div className="price-grid">
           {plans.map((plan) => {
             const featured = plan.id === featuredId;
+            const locked = proofWaiting || Boolean(openPlanId && openPlanId !== plan.id);
             return (
               <article className={`price-card${featured ? " featured" : ""}`} key={plan.id}>
                 {featured ? <div className="price-badge">Most popular</div> : null}
@@ -60,7 +122,7 @@ export function MemberPackages() {
                   <p className="price-desc">{plan.description || "Gym membership"}</p>
                 </div>
                 <div className="price-figure">{php(plan.pricePhp)}</div>
-                <div className="muted">{plan.durationDays} days</div>
+                <div className="muted">{plan.durationDays >= 28 ? `${php(plan.pricePhp / (plan.durationDays / 30))} per month` : `${php(plan.pricePhp / plan.durationDays)} per day`} · {plan.durationDays} days</div>
                 <ul className="price-benefits">
                   {(plan.benefits?.length ? plan.benefits : ["Gym access for this plan"]).map((benefit: string) => (
                     <li key={benefit}>{benefit}</li>
@@ -68,18 +130,34 @@ export function MemberPackages() {
                 </ul>
                 <button
                   type="button"
-                  className={featured ? "btn secondary" : "btn price-choose"}
-                  disabled={waiting}
-                  onClick={() => navigate(`/member/packages/${plan.id}/pay`)}
+                  className={chosenId === plan.id ? "btn" : featured ? "btn secondary" : "btn price-choose"}
+                  disabled={busy !== "" || locked}
+                  onClick={() => {
+                    setErr("");
+                    setChosenId(plan.id);
+                    setProof(null);
+                  }}
                 >
-                  Choose plan
+                  {chosenId === plan.id ? "Selected" : "Choose plan"}
                 </button>
               </article>
             );
           })}
         </div>
       )}
-      {waiting ? (
+      {chosen && !proofWaiting ? (
+        <SectionCard title={`Pay for ${chosen.name}`}>
+          <QrImage src={qrUrl} alt="Membership payment QR" empty="Upload your gym's real membership QR" />
+          {accountName ? <p>Account name: {accountName}</p> : null}
+          <p className="muted">Send {php(chosen.pricePhp)} for {chosen.name}, then upload a photo of the payment.</p>
+          <label className="field">
+            <span>Payment proof</span>
+            <input type="file" accept="image/*" onChange={(e) => setProof(e.target.files?.[0] || null)} />
+          </label>
+          <button className="btn" type="button" disabled={busy !== ""} onClick={submit}>Submit payment</button>
+        </SectionCard>
+      ) : null}
+      {proofWaiting ? (
         <SectionCard title="Payment in review">
           <p className="muted">A payment is already waiting for admin review. You can choose another plan after that review finishes.</p>
         </SectionCard>
@@ -88,6 +166,7 @@ export function MemberPackages() {
         {!loaded ? <SkeletonList rows={2} /> : rows.length === 0 ? (
           <EmptyState title="No membership payments" description="A package you submit will be listed here until admin reviews it." />
         ) : (
+          <div className="data-scroll">
           <div className="list-stack">
             {rows.map((row) => (
               <div className="list-row" key={row.id}>
@@ -96,10 +175,11 @@ export function MemberPackages() {
                     <strong>{row.plan.name}</strong>
                     <StatusChip status={row.status} />
                   </div>
-                  <div className="muted">{row.reference ? `Ref ${row.reference}` : "No reference"}{row.rejectReason ? ` · ${row.rejectReason}` : ""}</div>
+                  {row.rejectReason ? <div className="muted">{row.rejectReason}</div> : null}
                 </div>
               </div>
             ))}
+          </div>
           </div>
         )}
       </SectionCard>

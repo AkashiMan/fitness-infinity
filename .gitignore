@@ -8,5 +8,7 @@ dist
 coverage
 apps/web/dist
 apps/api/dist
+apps/api/src/generated/query_compiler_bg.js
+apps/api/src/generated/query_compiler_bg.wasm
 .vscode
 .idea

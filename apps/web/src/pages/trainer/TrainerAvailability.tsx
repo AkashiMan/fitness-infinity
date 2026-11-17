@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, readCache } from "../../lib/api";
 import { fmt, manilaMonthBounds, manilaMonthGrid, shiftMonth } from "../../lib/time";
 import { PageHeader, SectionCard, SkeletonText, useConfirm } from "../../components/ui";
@@ -7,6 +7,12 @@ const NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday
 const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 type DayRule = { weekday: number; enabled: boolean; startTime: string; endTime: string };
+
+function shortStart(value: string) {
+  const [hour, minute] = value.slice(0, 5).split(":");
+  const h = String(Number(hour));
+  return minute === "00" ? h : `${h}:${minute}`;
+}
 
 function blankRules(start: string, end: string): DayRule[] {
   return NAMES.map((_, index) => ({
@@ -29,6 +35,8 @@ export function TrainerAvailability() {
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [hoursReady, setHoursReady] = useState(() => readCache("/trainer/weekly-hours") !== undefined);
+  const [editDay, setEditDay] = useState(1);
+  const editTouched = useRef(false);
   const [monthReady, setMonthReady] = useState(false);
   const confirmAction = useConfirm();
   const month = useMemo(() => manilaMonthBounds(cursor), [cursor]);
@@ -51,6 +59,7 @@ export function TrainerAvailability() {
         if (index >= 0) base[index] = { weekday: row.weekday, enabled: row.enabled, startTime: row.startTime, endTime: row.endTime };
       }
       setDays(base);
+      if (!editTouched.current) setEditDay(base.find((day) => day.enabled)?.weekday ?? 1);
       setOpenDays(data.openDays || []);
       setHoursReady(true);
     }).catch((e) => { setErr(e.message); setHoursReady(true); });
@@ -70,12 +79,19 @@ export function TrainerAvailability() {
     setDays((current) => current.map((day) => day.weekday === weekday ? { ...day, ...patch } : day));
   }
 
+  function pickDay(weekday: number) {
+    editTouched.current = true;
+    setEditDay(weekday);
+  }
+
+  const editing = days.find((day) => day.weekday === editDay) ?? days[0];
+
   return (
     <div className="page-shell">
       <PageHeader
         kicker="Schedule"
         title="Availability"
-        description="Members book 1-hour sessions inside these hours."
+        description="Members book whole hours inside these hours."
         actions={
           <>
             <button className="btn secondary" onClick={() => { setCursor(shiftMonth(cursor, -1)); setSelected(null); }}>Prev</button>
@@ -89,16 +105,56 @@ export function TrainerAvailability() {
       <SectionCard title="Weekly hours">
         {!hoursReady ? <SkeletonText lines={6} /> : <>
         <p className="muted">Your shift is {shift.start}–{shift.end}. Each day stays inside that shift.</p>
-        {days.map((day) => (
-          <div className="hour-row" key={day.weekday}>
-            <label className="field" style={{ margin: 0 }}>
-              <span>{NAMES[day.weekday - 1]}</span>
-              <input type="checkbox" checked={day.enabled} onChange={(e) => update(day.weekday, { enabled: e.target.checked })} />
-            </label>
-            <label className="field" style={{ margin: 0 }}><span>Start</span><input type="time" value={day.startTime} onChange={(e) => update(day.weekday, { startTime: e.target.value })} /></label>
-            <label className="field" style={{ margin: 0 }}><span>End</span><input type="time" value={day.endTime} onChange={(e) => update(day.weekday, { endTime: e.target.value })} /></label>
+        <div className="cal week-desk">
+          <div className="cal-head">{WEEK.map((name) => <div key={name} className="muted">{name}</div>)}</div>
+          <div className="cal-grid">
+            {days.map((day) => (
+              <div key={day.weekday} className={`day week-cell${day.enabled ? "" : " is-off"}`}>
+                <label className="week-check">
+                  <input
+                    type="checkbox"
+                    checked={day.enabled}
+                    aria-label={`${NAMES[day.weekday - 1]} working`}
+                    onChange={(e) => update(day.weekday, { enabled: e.target.checked })}
+                  />
+                </label>
+                <label className="field"><span>Start</span><input type="time" value={day.startTime} onChange={(e) => update(day.weekday, { startTime: e.target.value })} /></label>
+                <label className="field"><span>End</span><input type="time" value={day.endTime} onChange={(e) => update(day.weekday, { endTime: e.target.value })} /></label>
+              </div>
+            ))}
           </div>
-        ))}
+        </div>
+        <div className="cal week-phone">
+          <div className="cal-head">{WEEK.map((name) => <div key={name} className="muted">{name}</div>)}</div>
+          <div className="cal-grid">
+            {days.map((day) => (
+              <button
+                key={day.weekday}
+                type="button"
+                className={`day week-pick${editDay === day.weekday ? " on" : ""}${day.enabled ? "" : " is-off"}`}
+                aria-pressed={editDay === day.weekday}
+                onClick={() => pickDay(day.weekday)}
+              >
+                <span className="week-abbr">{WEEK[day.weekday - 1]}</span>
+                <span className={`week-dot${day.enabled ? " on" : ""}`} />
+                {day.enabled ? <span className="week-time">{shortStart(day.startTime)}</span> : null}
+              </button>
+            ))}
+          </div>
+          {editing ? (
+            <div className="day week-editor">
+              <p className="week-dayname">{NAMES[editing.weekday - 1]}</p>
+              <label className="week-working">
+                <input type="checkbox" checked={editing.enabled} onChange={(e) => update(editing.weekday, { enabled: e.target.checked })} />
+                Working
+              </label>
+              <div className="week-times">
+                <label className="field"><span>Start</span><input type="time" value={editing.startTime} onChange={(e) => update(editing.weekday, { startTime: e.target.value })} /></label>
+                <label className="field"><span>End</span><input type="time" value={editing.endTime} onChange={(e) => update(editing.weekday, { endTime: e.target.value })} /></label>
+              </div>
+            </div>
+          ) : null}
+        </div>
         <button
           className="btn"
           onClick={() => confirmAction({

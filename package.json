@@ -6,7 +6,9 @@
     "apps/api"
   ],
   "scripts": {
-    "start": "concurrently -n api,web -c cyan,magenta \"npm run start -w @fitness-infinity/api\" \"npm run start -w @fitness-infinity/web\"",
+    "dev": "npm run dev -w @fitness-infinity/web",
+    "dev:api": "npm run dev -w @fitness-infinity/api",
+    "build": "npm run build -w @fitness-infinity/api && npm run build -w @fitness-infinity/web",
     "postinstall": "prisma generate && node scripts/patch-prisma-client.js",
     "db:migrate": "prisma migrate deploy",
     "db:dev": "prisma migrate dev",
@@ -25,5 +27,12 @@
   },
   "dependencies": {
     "@prisma/client": "^6.16.2"
+  },
+  "overrides": {
+    "multer": "2.5.0",
+    "@nestjs/platform-express": {
+      "multer": "2.5.0"
+    },
+    "deepmerge-ts": "8.0.2"
   }
 }
