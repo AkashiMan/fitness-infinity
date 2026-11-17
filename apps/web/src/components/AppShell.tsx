@@ -28,9 +28,8 @@ const nav = {
   ],
   member: [
     ["Home", "/member"],
-    ["Packages", "/member/packages"],
-    ["Calendar", "/member/calendar"],
-    ["Bookings", "/member/bookings"],
+    ["Membership", "/member/packages"],
+    ["Book a Trainer", "/member/book"],
     ["Diet Plan", "/member/food"],
     ["Profile", "/member/profile"],
   ],
@@ -66,8 +65,7 @@ function NavGlyph({ label }: { label: string }) {
   if (label === "Reports") return <svg {...common}><path d="M4 19V9M10 19V5M16 19v-7M22 19H2" /></svg>;
   if (label === "Profile") return <svg {...common}><circle cx="12" cy="8" r="3" /><path d="M5 19a7 7 0 0 1 14 0" /></svg>;
   if (label === "Home") return <svg {...common}><path d="m4 11 8-7 8 7" /><path d="M6 10v9h12v-9" /></svg>;
-  if (label === "Calendar") return <svg {...common}><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M4 10h16" /></svg>;
-  if (label === "Bookings") return <svg {...common}><rect x="6" y="4" width="12" height="16" rx="2" /><path d="m9 12 2 2 4-4" /></svg>;
+  if (label === "Book a Trainer") return <svg {...common}><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M4 10h16" /><path d="m9 15 2 2 4-4" /></svg>;
   if (label === "Diet Plan") return <svg {...common}><path d="M6 3v8a3 3 0 0 0 6 0V3M9 3v18M16 4v7a3 3 0 0 0 3 3h0a2 2 0 0 0 2-2V8" /></svg>;
   if (label === "Availability") return <svg {...common}><circle cx="12" cy="12" r="8" /><path d="M12 8v5l3 2" /></svg>;
   if (label === "Appointments") return <svg {...common}><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M9 14l2 2 4-4" /></svg>;
@@ -179,7 +177,7 @@ export function AppShell({
       {open ? <button className="backdrop" type="button" aria-label="Close menu" onClick={() => setOpen(false)} /> : null}
       <aside ref={drawerRef} id="app-drawer" className={`sidebar ${open ? "open" : ""}`} tabIndex={-1} aria-label="Menu">
         <div className="brand">
-          <div className="avatar" aria-hidden="true">{initials}</div>
+          <div className="avatar" aria-hidden="true">{me.avatarUrl ? <img src={me.avatarUrl} alt="" /> : initials}</div>
           <div>
             <strong>{me.fullName || me.email}</strong>
             <div className="muted">{roleLabel[area]}</div>

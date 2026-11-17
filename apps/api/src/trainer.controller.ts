@@ -5,6 +5,7 @@ import { IsArray, IsBoolean, IsInt, IsOptional, IsString, Matches, Max, Min, Val
 import { memoryStorage } from "multer";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
+import { trainerSharePhp } from "./booking/cancellation";
 import { BookingService, membershipStanding } from "./booking/booking.service";
 import { blockedSlots, PrismaService, weeklyHours as weeklyHourRows } from "./prisma";
 import { StorageService } from "./storage";
@@ -312,12 +313,14 @@ export class TrainerController {
     const trainer = await this.trainer(user.id);
     const rows = await this.prisma.appointment.findMany({
       where: { trainerId: trainer.id },
-      include: { member: true, payment: { include: { refund: true } } },
+      include: { member: true, payment: { include: { refund: true } }, cancellationRequest: true },
       orderBy: { startsAt: "desc" },
     });
     return rows.map((row) => ({
       ...row,
+      trainerSharePhp: trainerSharePhp(row),
       proofUrl: this.storage.getPublicUrl((row.payment as unknown as { proofStoragePath?: string | null } | null)?.proofStoragePath || null),
+      memberAvatarUrl: this.storage.profilePublicUrl(row.member.avatarPath),
     }));
   }
 

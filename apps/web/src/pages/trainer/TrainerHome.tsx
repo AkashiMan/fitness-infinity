@@ -49,7 +49,7 @@ export function TrainerHome() {
                       <strong>{row.member.fullName || row.member.email}</strong>
                       <StatusChip status={row.status} />
                     </div>
-                    <div className="muted">{fmt(row.startsAt)}</div>
+                    <div className="muted">{fmt(row.startsAt)} – {fmt(row.endsAt, "h:mm a")}</div>
                   </div>
                 </div>
               ))}
@@ -68,7 +68,7 @@ export function TrainerHome() {
                       <strong>{row.member.fullName || row.member.email}</strong>
                       <StatusChip status={row.status} />
                     </div>
-                    <div className="muted">{fmt(row.startsAt)}</div>
+                    <div className="muted">{fmt(row.startsAt)} – {fmt(row.endsAt, "h:mm a")}</div>
                   </div>
                 </div>
               ))}

@@ -1,6 +1,17 @@
 import { useEffect, useState } from "react";
 import { api, php, readCache } from "../../lib/api";
+import { pesoCents, splitEmergencyFee } from "../../lib/emergencyShare";
 import { PageHeader, QrImage, SectionCard, SkeletonText, useConfirm } from "../../components/ui";
+
+function emergencyExample(fee: string, share: string) {
+  const feeN = Number(fee);
+  const shareN = Number(share);
+  if (!Number.isFinite(feeN) || !Number.isInteger(shareN) || shareN < 0 || shareN > 100) {
+    return "Enter a whole percent from 0 to 100.";
+  }
+  const split = splitEmergencyFee(feeN, shareN);
+  return `On a ${php(feeN)} session: trainer ${pesoCents(split.trainerSharePhp)}, member refund ${pesoCents(split.refundAmountPhp)}`;
+}
 
 export function AdminSettings() {
   const cached = readCache<any>("/admin/settings");
@@ -8,6 +19,7 @@ export function AdminSettings() {
   const [fee, setFee] = useState(cached ? String(cached.sessionFeePhp) : "");
   const [hours, setHours] = useState(cached ? String(cached.cancellationRefundHours ?? 24) : "");
   const [percent, setPercent] = useState(cached ? String(cached.noShowRefundPercent ?? 25) : "");
+  const [share, setShare] = useState(cached ? String(cached.emergencyTrainerSharePercent ?? 0) : "0");
   const [sessionQr, setSessionQr] = useState<string | null>(cached?.sessionQrUrl ?? null);
   const [membershipQr, setMembershipQr] = useState<string | null>(cached?.membershipQrUrl ?? null);
   const [msg, setMsg] = useState("");
@@ -19,6 +31,7 @@ export function AdminSettings() {
     setFee(String(s.sessionFeePhp));
     setHours(String(s.cancellationRefundHours ?? 24));
     setPercent(String(s.noShowRefundPercent ?? 25));
+    setShare(String(s.emergencyTrainerSharePercent ?? 0));
     setSessionQr(s.sessionQrUrl);
     setMembershipQr(s.membershipQrUrl);
     setReady(true);
@@ -59,6 +72,11 @@ export function AdminSettings() {
           <label className="field"><span>Session fee (per 1-hour booking)</span><input type="number" value={fee} onChange={(e) => setFee(e.target.value)} /></label>
           <label className="field"><span>Hours before start for a full refund</span><input type="number" value={hours} onChange={(e) => setHours(e.target.value)} /></label>
           <label className="field"><span>No-show refund percent</span><input type="number" value={percent} onChange={(e) => setPercent(e.target.value)} /></label>
+          <label className="field">
+            <span>Trainer share on emergency cancellations (%)</span>
+            <input type="number" min={0} max={100} step={1} value={share} onChange={(e) => setShare(e.target.value)} />
+            <span className="field-help">{emergencyExample(fee, share)}</span>
+          </label>
         </div>
         <button className="btn" onClick={() => confirmAction({
           title: "Save settings",
@@ -73,6 +91,7 @@ export function AdminSettings() {
                 sessionFeePhp: Number(fee),
                 cancellationRefundHours: Number(hours),
                 noShowRefundPercent: Number(percent),
+                emergencyTrainerSharePercent: Number(share),
               }),
             });
             setMsg("Settings saved");

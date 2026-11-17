@@ -91,7 +91,7 @@ export function TrainerAvailability() {
       <PageHeader
         kicker="Schedule"
         title="Availability"
-        description="Members book 1-hour sessions inside these hours."
+        description="Members book whole hours inside these hours."
         actions={
           <>
             <button className="btn secondary" onClick={() => { setCursor(shiftMonth(cursor, -1)); setSelected(null); }}>Prev</button>

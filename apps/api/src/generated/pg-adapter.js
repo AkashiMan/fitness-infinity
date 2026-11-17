@@ -5629,7 +5629,7 @@ function safeStringify(value, indent = 2) {
   );
 }
 
-// node_modules/@prisma/driver-adapter-utils/dist/index.mjs
+// ../../node_modules/@prisma/driver-adapter-utils/dist/index.mjs
 var DriverAdapterError = class extends Error {
   name = "DriverAdapterError";
   cause;
@@ -5699,7 +5699,7 @@ var TypeOverrides = import_lib.default.TypeOverrides;
 var defaults = import_lib.default.defaults;
 var esm_default = import_lib.default;
 
-// node_modules/@prisma/adapter-pg/dist/index.mjs
+// ../../node_modules/@prisma/adapter-pg/dist/index.mjs
 var import_postgres_array = __toESM(require_postgres_array2(), 1);
 var name = "@prisma/adapter-pg";
 var FIRST_NORMAL_OBJECT_ID = 16384;

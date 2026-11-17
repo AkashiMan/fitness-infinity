@@ -1,16 +1,32 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, php, readCache, referenceError } from "../../lib/api";
+import { api, php, readCache } from "../../lib/api";
+import { startsThatFit } from "../../lib/sessionRange";
 import { fmt } from "../../lib/time";
-import { PageHeader, QrImage, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, useConfirm } from "../../components/ui";
+import { Modal, PageHeader, QrImage, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, useConfirm } from "../../components/ui";
+import { pesoCents, splitEmergencyFee } from "../../lib/emergencyShare";
 
-export function MemberBookings() {
+export function MemberBookings({
+  embedded = false,
+  onOpenBook,
+  onRows,
+  focusId = null,
+  revision = 0,
+}: {
+  embedded?: boolean;
+  onOpenBook?: () => void;
+  onRows?: (rows: { status: string }[]) => void;
+  focusId?: string | null;
+  revision?: number;
+} = {}) {
   const [rows, setRows] = useState<any[]>(() => readCache<any[]>("/member/appointments") ?? []);
-  const [refs, setRefs] = useState<Record<string, string>>({});
   const [files, setFiles] = useState<Record<string, File | null>>({});
   const [slots, setSlots] = useState<Record<string, any[]>>({});
   const [moving, setMoving] = useState<string | null>(null);
   const [err, setErr] = useState("");
+  const [cancelId, setCancelId] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [emergency, setEmergency] = useState(false);
   const confirmAction = useConfirm();
   const [loaded, setLoaded] = useState(() => readCache("/member/appointments") !== undefined);
 
@@ -18,21 +34,49 @@ export function MemberBookings() {
     setRows(await api<any[]>("/member/appointments"));
     setLoaded(true);
   }
-  useEffect(() => { load().catch((e) => setErr(e.message)); }, []);
+  useEffect(() => { load().catch((e) => setErr(e.message)); }, [revision]);
+  useEffect(() => { onRows?.(rows); }, [rows, onRows]);
+  useEffect(() => {
+    if (!focusId) return;
+    document.getElementById(`booking-${focusId}`)?.scrollIntoView({ block: "start" });
+  }, [focusId, rows]);
 
   const movable = (status: string, endsAt: string) =>
     !["completed", "cancelled", "expired", "no_show"].includes(status) && new Date(endsAt) > new Date();
   const open = rows.filter((booking) => !["cancelled", "expired", "completed", "no_show"].includes(booking.status));
   const awaiting = rows.filter((booking) => booking.status === "awaiting_payment");
   const next = open.find((booking) => new Date(booking.startsAt) >= new Date());
+  const cancelling = rows.find((booking) => booking.id === cancelId) || null;
+  const reasonOk = reason.trim().length >= 5 && reason.trim().length <= 300;
+
+  function openCancel(id: string) {
+    setCancelId(id);
+    setReason("");
+    setEmergency(false);
+    setErr("");
+  }
+
+  function cancelCopy(booking: any) {
+    const paid = booking.payment?.status === "verified";
+    const hours = Number(booking.cancellationRefundHours ?? 24);
+    const inside = new Date(booking.startsAt).getTime() - Date.now() < hours * 60 * 60 * 1000;
+    if (paid && !inside) return "Full refund";
+    if (paid && inside && emergency) {
+      const split = splitEmergencyFee(Number(booking.payment.amountPhp), Number(booking.emergencyTrainerSharePercent ?? 0));
+      return `Emergency request: admin reviews. Refund would be about ${pesoCents(split.refundAmountPhp)}`;
+    }
+    return "No refund";
+  }
 
   return (
     <div className="page-shell">
-      <PageHeader
-        kicker="Sessions"
-        title="My bookings"
-        description="Pay from the calendar with the trainer QR. The trainer approves that payment. A hold that still needs a proof can be finished here, and a future session can move to another open slot."
-      />
+      {embedded ? null : (
+        <PageHeader
+          kicker="Sessions"
+          title="My bookings"
+          description="Pay from the calendar with the trainer QR. The trainer approves that payment. A hold that still needs a proof can be finished here, and a future session can move to another open slot."
+        />
+      )}
       {err ? <div className="flash">{err}</div> : null}
       {!loaded ? <SkeletonStats count={3} /> : (
       <div className="stat-grid">
@@ -50,46 +94,45 @@ export function MemberBookings() {
           <article className="price-card">
             <h2>No bookings yet</h2>
             <p className="price-desc">Book a slot from the calendar and it will show up here.</p>
-            <Link className="btn secondary" to="/member/calendar">Open calendar</Link>
+            {onOpenBook ? (
+              <button type="button" className="btn secondary" onClick={onOpenBook}>Open calendar</button>
+            ) : (
+              <Link className="btn secondary" to="/member/book">Open calendar</Link>
+            )}
           </article>
         </div>
       ) : (
         <div className="price-grid">
           {rows.map((a) => (
-            <article className="price-card" key={a.id}>
+            <article className="price-card" id={`booking-${a.id}`} key={a.id}>
               <div className="session-head">
                 <h2>{a.trainer.profile.fullName || a.trainer.profile.email}</h2>
-                <StatusChip status={a.status} />
+                {a.cancellationRequest?.status === "pending" ? (
+                  <span className="chip warn">Cancellation pending</span>
+                ) : (
+                  <StatusChip status={a.status} />
+                )}
               </div>
               <p className="price-desc">{a.purpose}</p>
               <div className="price-figure">{php(a.payment?.amountPhp || 0)}</div>
-              <div className="muted">{fmt(a.startsAt)}</div>
+              <div className="muted">{fmt(a.startsAt)} – {fmt(a.endsAt, "h:mm a")}</div>
               <ul className="price-benefits">
                 <li>Goal {a.memberGoal}</li>
                 <li>Payment {a.payment?.status || "none"}</li>
-                {a.payment?.reference ? <li>Transaction reference number {a.payment.reference}</li> : null}
+                {a.cancelReason || a.payment?.rejectReason ? <li>Reason: {a.cancelReason || a.payment.rejectReason}</li> : null}
                 {a.payment?.refund ? <li>Owed to you: {php(a.payment.refund.amountPhp)}. Status: {a.payment.refund.status}. {a.payment.refund.reason || ""}</li> : null}
               </ul>
               {a.status === "awaiting_payment" ? (
                 <>
                   <QrImage src={a.sessionQrUrl} alt="Trainer payment QR" empty="This trainer has not uploaded a payment QR." />
                   {a.paymentAccountName ? <p>Account name: {a.paymentAccountName}</p> : null}
-                  <div className="field-grid">
-                  <label className="field">
-                    <span>Transaction reference number</span>
-                    <input value={refs[a.id] || ""} onChange={(e) => setRefs({ ...refs, [a.id]: e.target.value })} />
-                    <span className="field-help">Found in your GCash/bank transfer receipt.</span>
-                  </label>
                   <label className="field">
                     <span>Payment proof</span>
                     <input type="file" accept="image/*" onChange={(e) => setFiles({ ...files, [a.id]: e.target.files?.[0] || null })} />
                   </label>
-                  </div>
                   <button className="btn secondary" onClick={() => {
                     const proof = files[a.id];
                     if (!proof) { setErr("Payment proof is required"); return; }
-                    const invalid = referenceError(refs[a.id] || "");
-                    if (invalid) { setErr(invalid); return; }
                     confirmAction({
                       title: "Submit payment",
                       message: "Are you sure you want to submit this payment?",
@@ -99,7 +142,6 @@ export function MemberBookings() {
                       run: async () => {
                         try {
                           const body = new FormData();
-                          body.append("reference", (refs[a.id] || "").trim());
                           body.append("file", proof);
                           await api(`/member/appointments/${a.id}/reference`, { method: "POST", body });
                           setErr("");
@@ -150,9 +192,9 @@ export function MemberBookings() {
                           },
                         });
                       }}>
-                        <option value="">Choose a new slot</option>
-                        {(slots[a.id] || []).map((slot) => (
-                          <option key={slot.startsAt} value={slot.startsAt}>{fmt(slot.startsAt)}</option>
+                        <option value="">Choose a new start</option>
+                        {startsThatFit(slots[a.id] || [], new Date(a.endsAt).getTime() - new Date(a.startsAt).getTime()).map((slot) => (
+                          <option key={slot.startsAt} value={slot.startsAt}>{fmt(slot.startsAt)} – {fmt(new Date(new Date(slot.startsAt).getTime() + new Date(a.endsAt).getTime() - new Date(a.startsAt).getTime()), "h:mm a")}</option>
                         ))}
                       </select>
                     </label>
@@ -160,26 +202,58 @@ export function MemberBookings() {
                 </>
               ) : null}
               {["awaiting_payment", "verifying", "paid", "approved"].includes(a.status) ? (
-                <button className="btn danger" onClick={() => confirmAction({
-                  title: "Cancel booking",
-                  message: "Are you sure you want to cancel this session?",
-                  confirmLabel: "Cancel booking",
-                  tone: "danger",
-                  success: "Booking cancelled",
-                  run: async () => {
-                    try { await api(`/member/appointments/${a.id}/cancel`, { method: "POST" }); await load(); }
-                    catch (e) {
-                      const message = e instanceof Error ? e.message : "Cancel failed";
-                      setErr(message);
-                      throw new Error(message);
-                    }
-                  },
-                })}>Cancel</button>
+                <button className="btn danger" onClick={() => openCancel(a.id)}>Cancel</button>
               ) : null}
             </article>
           ))}
         </div>
       )}
+      <Modal
+        open={Boolean(cancelling)}
+        title="Cancel booking"
+        onClose={() => setCancelId(null)}
+        dirty={reason.trim().length > 0}
+        footer={(requestClose) => (
+          <>
+            <button className="btn quiet" type="button" onClick={requestClose}>Keep booking</button>
+            <button className="btn danger" type="button" disabled={!reasonOk} onClick={async () => {
+              if (!cancelling || !reasonOk) return;
+              const hours = Number(cancelling.cancellationRefundHours ?? 24);
+              const askEmergency = emergency && cancelling.payment?.status === "verified" && new Date(cancelling.startsAt).getTime() - Date.now() < hours * 60 * 60 * 1000;
+              try {
+                await api(`/member/appointments/${cancelling.id}/cancel`, {
+                  method: "POST",
+                  body: JSON.stringify({ reason: reason.trim(), emergency: askEmergency }),
+                });
+                setCancelId(null);
+                setReason("");
+                setEmergency(false);
+                setErr("");
+                await load();
+              } catch (e) {
+                setErr(e instanceof Error ? e.message : "Cancel failed");
+              }
+            }}>Cancel booking</button>
+          </>
+        )}
+      >
+        {cancelling ? (
+          <>
+            <label className="field">
+              <span>Reason</span>
+              <textarea value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
+              <span className="field-help">Don't include medical details you don't want the gym to keep.</span>
+            </label>
+            {cancelling.payment?.status === "verified" && new Date(cancelling.startsAt).getTime() - Date.now() < Number(cancelling.cancellationRefundHours ?? 24) * 60 * 60 * 1000 ? (
+              <label className="field">
+                <span>This is an emergency</span>
+                <input type="checkbox" checked={emergency} onChange={(e) => setEmergency(e.target.checked)} />
+              </label>
+            ) : null}
+            <p>{cancelCopy(cancelling)}</p>
+          </>
+        ) : null}
+      </Modal>
     </div>
   );
 }

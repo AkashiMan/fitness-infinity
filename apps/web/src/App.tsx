@@ -21,8 +21,7 @@ import { AdminWebsite } from "./pages/admin/AdminWebsite";
 import { AdminReports } from "./pages/admin/AdminReports";
 import { ProfilePage } from "./pages/ProfilePage";
 import { MemberHome } from "./pages/member/MemberHome";
-import { MemberCalendar } from "./pages/member/MemberCalendar";
-import { MemberBookings } from "./pages/member/MemberBookings";
+import { MemberBook } from "./pages/member/MemberBook";
 import { MemberPackages } from "./pages/member/MemberPackages";
 import { MemberFood } from "./pages/member/MemberFood";
 import { TrainerHome } from "./pages/trainer/TrainerHome";
@@ -35,6 +34,7 @@ export type Me = {
   email: string;
   role: "admin" | "member" | "trainer";
   fullName: string | null;
+  avatarUrl?: string | null;
   phone: string | null;
   address: string | null;
   goal: string;
@@ -136,8 +136,9 @@ export default function App() {
         <Route path="/member" element={<AppShell me={me!} area="member" onUpdated={setMe} onSignOut={() => { setMe(null); navigate("/"); }} />}>
           <Route index element={<MemberHome />} />
           <Route path="packages" element={<MemberPackages />} />
-          <Route path="calendar" element={<MemberCalendar />} />
-          <Route path="bookings" element={<MemberBookings />} />
+          <Route path="book" element={<MemberBook />} />
+          <Route path="calendar" element={<Navigate to="/member/book" replace />} />
+          <Route path="bookings" element={<Navigate to="/member/book?tab=bookings" replace />} />
           <Route path="food" element={<MemberFood />} />
           <Route path="profile" element={<ProfilePage me={me!} onUpdated={setMe} />} />
         </Route>

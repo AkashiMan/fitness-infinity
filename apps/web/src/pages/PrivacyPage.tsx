@@ -11,7 +11,7 @@ export function PrivacyPage({ me }: { me: Me | null }) {
         <p>[GYM TO FILL IN: legal name] keeps this site. Write to [GYM TO FILL IN: contact email] to ask for access, a correction, or deletion.</p>
         <p>Account data is stored by Supabase. The sample database host in the project setup is in Europe. Confirm with counsel. [GYM TO FILL IN: the country where the live database is hosted.]</p>
         <h2>What the app stores</h2>
-        <p>Creating an account stores your name, email, and password. You can later add a phone, address, and fitness goal, book sessions, and keep a food log your trainer can see. Payment references, proof photos, and refund account details are stored so the gym can check payment.</p>
+        <p>Creating an account stores your name, email, and password. You can later add a phone, address, fitness goal, and profile photo, book sessions, and keep a food log your trainer can see. Profile photos, payment proof photos, and refund account details are stored so the gym can show and check them.</p>
         <h2>Cookies and local storage</h2>
         <ul>
           <li>Supabase session, in local storage, so you can stay signed in.</li>
