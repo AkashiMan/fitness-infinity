@@ -23,6 +23,7 @@ import { memoryStorage, MulterError } from "multer";
 import type { Request, Response } from "express";
 import { SiteImageKind } from "@prisma/client";
 import { Public, Roles } from "./auth/auth.decorators";
+import { toPublicTrainer } from "./certificates/certificates.rules";
 import { PrismaService } from "./prisma";
 import { StorageService } from "./storage";
 
@@ -59,7 +60,7 @@ type PublicSite = {
   };
   images: PublicImage[];
   plans: { name: string; description: string; benefits: string[]; durationDays: number; pricePhp: number }[];
-  trainers: { fullName: string; specialization: string; bio: string | null }[];
+  trainers: { fullName: string; specialization: string; bio: string | null; certificates: { title: string; issuer: string; year: number }[] }[];
   fees: {
     sessionFeePhp: number;
     cancellationRefundHours: number;
@@ -182,7 +183,16 @@ export class PublicSiteController {
       this.prisma.trainer.findMany({
         where: { isActive: true, showOnWebsite: true },
         orderBy: { createdAt: "asc" },
-        select: { specialization: true, bio: true, profile: { select: { fullName: true } } },
+        select: {
+          specialization: true,
+          bio: true,
+          profile: { select: { fullName: true } },
+          certificates: {
+            where: { status: "verified", showOnWebsite: true },
+            orderBy: { issuedOn: "desc" },
+            select: { title: true, issuer: true, issuedOn: true, status: true, showOnWebsite: true },
+          },
+        },
       }),
       this.prisma.gymSettings.findUnique({ where: { id: "default" } }),
     ]);
@@ -211,11 +221,7 @@ export class PublicSiteController {
         durationDays: plan.durationDays,
         pricePhp: Number(plan.pricePhp),
       })),
-      trainers: trainers.map((trainer) => ({
-        fullName: trainer.profile.fullName || "Trainer",
-        specialization: trainer.specialization,
-        bio: trainer.bio,
-      })),
+      trainers: trainers.map((trainer) => toPublicTrainer(trainer)),
       fees: {
         sessionFeePhp: Number(fees?.sessionFeePhp ?? 0),
         cancellationRefundHours: fees?.cancellationRefundHours ?? 0,

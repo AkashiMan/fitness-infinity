@@ -35,7 +35,7 @@ export function AdminHome() {
       {d ? (
       <div className="stat-grid">
         <StatTile label="Members" value={d.members} hint="Registered accounts" to="/admin/members" />
-        <StatTile label="Active trainers" value={d.trainers} hint="Available for booking" to="/admin/trainers" />
+        <StatTile label="Active trainers" value={d.trainers} hint="Available for booking" to="/admin/members" />
         <StatTile label="Payments waiting" value={d.pendingMemberships ?? d.verifying} hint="Package payments for review" to="/admin/payments" />
         <StatTile label="Refunds queued" value={d.queuedRefunds} hint="Waiting to be sent" to="/admin/payments" />
       </div>
@@ -81,27 +81,29 @@ export function AdminHome() {
                         <div className="row">
                           <button className="btn success" type="button" onClick={() => confirmAction({
                             title: "Approve refund",
-                            message: `Are you sure you want to approve this refund of ${php(row.amountPhp)}? The package will end and the amount will be queued. Send the money to the account shown here.`,
+                            message: `Are you sure you want to approve this refund of ${php(row.amountPhp)}? The package will end and the amount will be queued. Send the money to the account shown here. Enter your password to continue.`,
                             confirmLabel: "Approve",
                             tone: "success",
+                            password: true,
                             success: "Refund approved",
-                            run: async () => {
-                              await api(`/admin/refund-requests/${row.id}/approve`, { method: "POST" });
+                            run: async (_reason, password) => {
+                              await api(`/admin/refund-requests/${row.id}/approve`, { method: "POST", body: JSON.stringify({ password }) });
                               setOpenId(row.id);
                               await load();
                             },
                           })}>Approve</button>
                           <button className="btn danger" type="button" onClick={() => confirmAction({
                             title: "Deny refund",
-                            message: "Are you sure you want to deny this refund request? The package stays in place.",
+                            message: "Are you sure you want to deny this refund request? The package stays in place. Enter your password to continue.",
                             confirmLabel: "Deny",
                             tone: "danger",
                             reason: true,
+                            password: true,
                             success: "Refund denied",
-                            run: async (note) => {
+                            run: async (note, password) => {
                               await api(`/admin/refund-requests/${row.id}/deny`, {
                                 method: "POST",
-                                body: JSON.stringify({ reason: note || undefined }),
+                                body: JSON.stringify({ reason: note || undefined, password }),
                               });
                               setOpenId(row.id);
                               await load();

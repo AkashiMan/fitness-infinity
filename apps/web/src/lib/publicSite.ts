@@ -34,6 +34,7 @@ export type PublicTrainer = {
   fullName: string;
   specialization: string;
   bio: string | null;
+  certificates: { title: string; issuer: string; year: number }[];
 };
 
 export type PublicSite = {
@@ -52,6 +53,24 @@ export const siteNav = [
   { to: "/membership", label: "Membership", end: false },
   { to: "/contact", label: "Contact", end: false },
 ] as const;
+
+export const blankSite: PublicSite = {
+  settings: {
+    heroTitle: null,
+    heroSubtitle: null,
+    aboutText: null,
+    address: null,
+    phone: null,
+    email: null,
+    openingHours: null,
+    facebookUrl: null,
+    instagramUrl: null,
+    mapUrl: null,
+  },
+  images: [],
+  plans: [],
+  trainers: [],
+};
 
 export function hasContact(settings: PublicSettings | null | undefined) {
   if (!settings) return false;

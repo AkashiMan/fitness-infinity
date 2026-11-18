@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import type { Me } from "../App";
 import { php } from "../lib/api";
+import { workspacePath } from "../lib/roles";
 import { hasContact, type PublicImage, type PublicSite } from "../lib/publicSite";
 
 const programs = [
@@ -27,7 +28,7 @@ export function HeroSection({ site, me }: { site: PublicSite; me: Me | null }) {
         <h1>{title}</h1>
         {site.settings.heroSubtitle ? <p>{site.settings.heroSubtitle}</p> : null}
         <div className="site-hero-actions">
-          {me ? <Link className="btn" to={`/${me.role}`}>Dashboard</Link> : <Link className="btn" to="/register">Join now</Link>}
+          {me ? <Link className="btn" to={workspacePath(me.role)}>Dashboard</Link> : <Link className="btn" to="/register">Join now</Link>}
           <Link className="btn secondary" to="/programs">Explore programs</Link>
         </div>
       </div>
@@ -96,6 +97,17 @@ export function TrainersSection({ site, heading = "h2" }: { site: PublicSite; he
             <h3>{trainer.fullName}</h3>
             <p>{trainer.specialization}</p>
             {trainer.bio ? <p>{trainer.bio}</p> : null}
+            {trainer.certificates?.length ? (
+              <ul className="site-certs">
+                {trainer.certificates.map((item, index) => (
+                  <li key={`${item.title}-${item.year}-${index}`}>
+                    <strong>{item.title}</strong>
+                    <span>{item.issuer} · {item.year}</span>
+                    <span className="site-cert-label">Verified by the gym</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </article>
         ))}
       </div>
@@ -148,7 +160,7 @@ export function MembershipSection({ site, me, heading = "h2" }: { site: PublicSi
             <p className="site-price">{php(plan.pricePhp)}</p>
             {plan.description ? <p>{plan.description}</p> : null}
             {plan.benefits.length ? <ul>{plan.benefits.map((benefit) => <li key={benefit}>{benefit}</li>)}</ul> : null}
-            <Link className={index === featured ? "btn" : "btn secondary"} to={me ? `/${me.role}` : "/register"}>{me ? "Dashboard" : "Join now"}</Link>
+            <Link className={index === featured ? "btn" : "btn secondary"} to={me ? workspacePath(me.role) : "/register"}>{me ? "Dashboard" : "Join now"}</Link>
           </article>
         ))}
       </div>
@@ -186,7 +198,7 @@ export function CtaSection({ site, me }: { site: PublicSite; me: Me | null }) {
         <Kicker n="08">Join</Kicker>
         <h2>Your journey starts here.</h2>
         <p>Choose a plan and create an account when you are ready.</p>
-        <Link className="btn" to={me ? `/${me.role}` : "/register"}>{me ? "Dashboard" : "Join now"}</Link>
+        <Link className="btn" to={me ? workspacePath(me.role) : "/register"}>{me ? "Dashboard" : "Join now"}</Link>
       </div>
     </section>
   );

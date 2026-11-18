@@ -43,6 +43,10 @@ export class CancelSessionDto {
 }
 
 export class DenyCancellationDto {
+  @IsString()
+  @MinLength(1)
+  password!: string;
+
   @IsOptional()
   @Transform(trimText)
   @IsString()

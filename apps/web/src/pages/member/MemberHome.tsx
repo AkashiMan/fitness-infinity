@@ -69,6 +69,18 @@ export function MemberHome() {
           </span>
         </Link>
       )}
+      <Link className="action-tile" to="/member/attendance">
+        <span className="action-tile-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="22" height="22">
+            <rect x="4" y="4" width="6" height="6" /><rect x="14" y="4" width="6" height="6" /><rect x="4" y="14" width="6" height="6" />
+            <path d="M14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z" />
+          </svg>
+        </span>
+        <span>
+          <div className="action-tile-title">My QR</div>
+          <div className="action-tile-hint">Show this at the front desk to check in.</div>
+        </span>
+      </Link>
       <div className="section-grid two">
         <SectionCard title="Membership">
           {!d ? (

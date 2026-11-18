@@ -10,6 +10,7 @@ import { PrivacyPage } from "./pages/PrivacyPage";
 import { TermsPage } from "./pages/TermsPage";
 import { AppShell } from "./components/AppShell";
 import { ConfirmProvider } from "./components/ui";
+import { AdminAttendance } from "./pages/admin/AdminAttendance";
 import { AdminHome } from "./pages/admin/AdminHome";
 import { AdminMembers } from "./pages/admin/AdminMembers";
 import { AdminTrainers } from "./pages/admin/AdminTrainers";
@@ -19,7 +20,9 @@ import { AdminSettings } from "./pages/admin/AdminSettings";
 import { AdminAnnouncements } from "./pages/admin/AdminAnnouncements";
 import { AdminWebsite } from "./pages/admin/AdminWebsite";
 import { AdminReports } from "./pages/admin/AdminReports";
+import { AdminCertificates } from "./pages/admin/AdminCertificates";
 import { ProfilePage } from "./pages/ProfilePage";
+import { MemberAttendance } from "./pages/member/MemberAttendance";
 import { MemberHome } from "./pages/member/MemberHome";
 import { MemberBook } from "./pages/member/MemberBook";
 import { MemberPackages } from "./pages/member/MemberPackages";
@@ -28,11 +31,13 @@ import { TrainerHome } from "./pages/trainer/TrainerHome";
 import { TrainerAvailability } from "./pages/trainer/TrainerAvailability";
 import { TrainerAppointments } from "./pages/trainer/TrainerAppointments";
 import { TrainerMemberDetail, TrainerMembers } from "./pages/trainer/TrainerMembers";
+import { TrainerCertificates } from "./pages/trainer/TrainerCertificates";
+import { workspacePath } from "./lib/roles";
 
 export type Me = {
   id: string;
   email: string;
-  role: "admin" | "member" | "trainer";
+  role: "admin" | "member" | "trainer" | "super_admin";
   fullName: string | null;
   avatarUrl?: string | null;
   phone: string | null;
@@ -121,6 +126,7 @@ export default function App() {
         <Route path="/admin" element={<AppShell me={me!} area="admin" onUpdated={setMe} onSignOut={() => { setMe(null); navigate("/"); }} />}>
           <Route index element={<AdminHome />} />
           <Route path="members" element={<AdminMembers />} />
+          <Route path="attendance" element={<AdminAttendance />} />
           <Route path="trainers" element={<AdminTrainers />} />
           <Route path="packages" element={<AdminPackages />} />
           <Route path="payments" element={<AdminPayments />} />
@@ -128,6 +134,8 @@ export default function App() {
           <Route path="announcements" element={<AdminAnnouncements />} />
           <Route path="website" element={<AdminWebsite />} />
           <Route path="reports" element={<AdminReports />} />
+          <Route path="certificates" element={<AdminCertificates />} />
+          <Route path="roles" element={<Navigate to="/admin/members" replace />} />
           <Route path="profile" element={<ProfilePage me={me!} onUpdated={setMe} />} />
         </Route>
       </Route>
@@ -135,6 +143,7 @@ export default function App() {
       <Route element={<Require me={me} role="member" />}>
         <Route path="/member" element={<AppShell me={me!} area="member" onUpdated={setMe} onSignOut={() => { setMe(null); navigate("/"); }} />}>
           <Route index element={<MemberHome />} />
+          <Route path="attendance" element={<MemberAttendance />} />
           <Route path="packages" element={<MemberPackages />} />
           <Route path="book" element={<MemberBook />} />
           <Route path="calendar" element={<Navigate to="/member/book" replace />} />
@@ -151,6 +160,7 @@ export default function App() {
           <Route path="appointments" element={<TrainerAppointments />} />
           <Route path="members" element={<TrainerMembers />} />
           <Route path="members/:id" element={<TrainerMemberDetail />} />
+          <Route path="certificates" element={<TrainerCertificates />} />
           <Route path="profile" element={<ProfilePage me={me!} onUpdated={setMe} />} />
         </Route>
       </Route>
@@ -162,11 +172,16 @@ export default function App() {
 }
 
 function RoleRedirect({ role }: { role: Me["role"] }) {
-  return <Navigate to={`/${role}`} replace />;
+  return <Navigate to={workspacePath(role)} replace />;
 }
 
-function Require({ me, role }: { me: Me | null; role: Me["role"] }) {
+function Require({ me, role }: { me: Me | null; role: "admin" | "member" | "trainer" }) {
   if (!me) return <Navigate to="/" replace />;
-  if (me.role !== role) return <Navigate to={`/${me.role}`} replace />;
+  const home = workspacePath(me.role);
+  if (role === "admin") {
+    if (me.role !== "admin" && me.role !== "super_admin") return <Navigate to={home} replace />;
+    return <Outlet />;
+  }
+  if (me.role !== role) return <Navigate to={home} replace />;
   return <Outlet />;
 }

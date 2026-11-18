@@ -85,7 +85,7 @@ Run that in the Supabase SQL editor only if the pictures do not load. Do not put
 
 ## Pre-launch checklist
 
-- HTTPS works on `https://fitness-infinity.com` and on the API host.
+- HTTPS works on `https://fitness-infinity.com` and on the API host. The attendance scanner needs https. `http://localhost` is enough while developing. The camera is allowed only for this site (`Permissions-Policy: camera=(self)`).
 - Refresh works on `/login` and `/register`.
 - `GET /api/health` returns ok.
 - `CORS_ORIGIN` and `TRUST_PROXY` match the live names.
