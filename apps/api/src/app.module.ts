@@ -5,6 +5,8 @@ import { ScheduleModule } from "@nestjs/schedule";
 import { AuthGuard } from "./auth/auth.guard";
 import { RolesGuard } from "./auth/roles.guard";
 import { BookingService } from "./booking/booking.service";
+import { AdminCertificateController, TrainerCertificateController } from "./certificates/certificates.controller";
+import { CertificateService } from "./certificates/certificate.service";
 import { PrismaService } from "./prisma";
 import { StorageService } from "./storage";
 import { MeController } from "./me.controller";
@@ -13,6 +15,11 @@ import { AdminController } from "./admin.controller";
 import { MemberController } from "./member.controller";
 import { TrainerController } from "./trainer.controller";
 import { AdminSiteController, PublicSiteController } from "./site.controller";
+import { AdminAttendanceController, MemberAttendanceController } from "./attendance/attendance.controller";
+import { AttendanceService } from "./attendance/attendance.service";
+import { ReportsController } from "./reports/reports.controller";
+import { ReportsService } from "./reports/reports.service";
+import { RoleChangeService } from "./roles/role-change.service";
 import { CronService } from "./cron.service";
 import { HealthController } from "./health.controller";
 import { MayaController } from "./maya/maya.controller";
@@ -27,8 +34,13 @@ import { MayaService } from "./maya/maya.service";
     MeController,
     RegisterController,
     AdminController,
+    ReportsController,
+    MemberAttendanceController,
+    AdminAttendanceController,
+    AdminCertificateController,
     MemberController,
     TrainerController,
+    TrainerCertificateController,
     PublicSiteController,
     AdminSiteController,
     HealthController,
@@ -40,6 +52,10 @@ import { MayaService } from "./maya/maya.service";
     BookingService,
     MayaService,
     CronService,
+    RoleChangeService,
+    ReportsService,
+    AttendanceService,
+    CertificateService,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],

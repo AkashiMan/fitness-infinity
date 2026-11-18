@@ -1,0 +1,16 @@
+{
+  "name": "picomatch",
+  "description": "Local patch of picomatch 4.0.7. Single-branch repeated extglobs such as +(*) and +(*a) are treated as unsafe so they cannot hang the process.",
+  "version": "4.0.8",
+  "license": "MIT",
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "posix.js",
+    "lib"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=12"
+  }
+}

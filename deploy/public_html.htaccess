@@ -1,5 +1,4 @@
 # Upload this file into GoDaddy public_html with the contents of apps/web/dist.
-# Replace API-HOST-GYM-TO-FILL-IN in the CSP line with the real API host before upload.
 # The policy is report-only until a phone test shows no CSP errors. Then rename the header to Content-Security-Policy.
 
 RewriteEngine On
@@ -11,6 +10,8 @@ RewriteCond %{HTTP_HOST} ^www\.fitness-infinity\.com$ [NC]
 RewriteRule ^ https://fitness-infinity.com%{REQUEST_URI} [R=301,L]
 
 # Refresh on /login, /register, and the other app routes.
+# /api is not a page on this host, so leave it unanswered instead of returning index.html.
+RewriteCond %{REQUEST_URI} !^/api(/|$)
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteRule ^ index.html [L]
@@ -19,5 +20,6 @@ RewriteRule ^ index.html [L]
   Header always set X-Content-Type-Options "nosniff"
   Header always set Referrer-Policy "no-referrer"
   # Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
-  Header always set Content-Security-Policy-Report-Only "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'sha256-ZGbZo3Nx2E5JKQfIfaS5S5w/Jdc7BxLUbrkRBff9z4Q='; style-src 'self' 'sha256-tcDDiss8N8BEDamhBAcJaXok1br84vk+hKnsDICKWNA='; font-src 'self'; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://API-HOST-GYM-TO-FILL-IN"
+  Header always set Content-Security-Policy-Report-Only "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'sha256-ZGbZo3Nx2E5JKQfIfaS5S5w/Jdc7BxLUbrkRBff9z4Q='; style-src 'self' 'sha256-tcDDiss8N8BEDamhBAcJaXok1br84vk+hKnsDICKWNA='; font-src 'self'; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://bvq67v3p1o.c35.airoapp.ai"
+  Header always set Permissions-Policy "camera=(self)"
 </IfModule>

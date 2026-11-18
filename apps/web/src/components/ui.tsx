@@ -308,17 +308,25 @@ export type ConfirmOptions = {
   tone: "danger" | "primary" | "success";
   success: string;
   reason?: boolean;
-  run: (reason: string) => Promise<void> | void;
+  reasonRequired?: boolean;
+  reasonPlaceholder?: string;
+  password?: boolean;
+  run: (reason: string, password: string) => Promise<void> | void;
 };
 
 type ToastNotice = { kind: "ok" | "error"; text: string };
 
 const ConfirmContext = createContext<((options: ConfirmOptions) => void) | null>(null);
+const ToastContext = createContext<(text: string, kind?: "ok" | "error") => void>(() => undefined);
 
 export function useConfirm() {
   const confirmAction = useContext(ConfirmContext);
   if (!confirmAction) throw new Error("Confirm dialog is unavailable");
   return confirmAction;
+}
+
+export function useToast() {
+  return useContext(ToastContext);
 }
 
 function ConfirmIcon({ tone }: { tone: ConfirmOptions["tone"] }) {
@@ -342,6 +350,7 @@ function ConfirmIcon({ tone }: { tone: ConfirmOptions["tone"] }) {
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [request, setRequest] = useState<ConfirmOptions | null>(null);
   const [reason, setReason] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const requestRef = useRef<ConfirmOptions | null>(null);
@@ -372,13 +381,19 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     requestRef.current = null;
     setRequest(null);
     setReason("");
+    setPassword("");
   }
 
   const confirmAction = useCallback((options: ConfirmOptions) => {
     if (requestRef.current) return;
     requestRef.current = options;
     setReason("");
+    setPassword("");
     setRequest(options);
+  }, []);
+
+  const notify = useCallback((text: string, kind: "ok" | "error" = "ok") => {
+    setToast({ kind, text });
   }, []);
 
   async function submit() {
@@ -386,10 +401,11 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     busyRef.current = true;
     setBusy(true);
     try {
-      await request.run(reason.trim());
+      await request.run(reason.trim(), password);
       requestRef.current = null;
       setRequest(null);
       setReason("");
+      setPassword("");
       setToast({ kind: "ok", text: request.success });
     } catch (error) {
       setToast({ kind: "error", text: error instanceof Error ? error.message : "Something went wrong" });
@@ -403,6 +419,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
   return (
     <ConfirmContext.Provider value={confirmAction}>
+      <ToastContext.Provider value={notify}>
       {children}
       {toast ? createPortal(
         <div className={`toast ${toast.kind === "error" ? "flash" : "okmsg"}`} role="status">{toast.text}</div>,
@@ -430,12 +447,29 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             {request.reason ? (
               <label className="field">
                 <span>Reason</span>
-                <textarea rows={3} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Optional" />
+                <textarea
+                  rows={3}
+                  value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                  placeholder={request.reasonPlaceholder || (request.reasonRequired ? "Required" : "Optional")}
+                />
+              </label>
+            ) : null}
+            {request.password ? (
+              <label className="field">
+                <span>Your password</span>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="Enter your password"
+                />
               </label>
             ) : null}
             <div className="confirm-actions">
               <button className="btn quiet" type="button" onClick={close} disabled={busy}>Cancel</button>
-              <button className={confirmClass} type="button" onClick={submit} disabled={busy}>
+              <button className={confirmClass} type="button" onClick={submit} disabled={busy || (request.reasonRequired && !reason.trim()) || (request.password && !password.trim())}>
                 {busy ? "Working…" : request.confirmLabel}
               </button>
             </div>
@@ -443,6 +477,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         </dialog>,
         document.body,
       ) : null}
+      </ToastContext.Provider>
     </ConfirmContext.Provider>
   );
 }

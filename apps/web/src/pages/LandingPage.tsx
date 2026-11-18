@@ -12,7 +12,7 @@ import {
   TrainersSection,
 } from "../components/SiteSections";
 import { Modal } from "../components/ui";
-import { setMeta, usePublicSite, type PublicImage } from "../lib/publicSite";
+import { blankSite, setMeta, usePublicSite, type PublicImage } from "../lib/publicSite";
 
 export function LandingPage({ me }: { me: Me | null }) {
   const { site, error, ready } = usePublicSite();

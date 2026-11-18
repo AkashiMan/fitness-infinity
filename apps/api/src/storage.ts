@@ -9,6 +9,15 @@ export function profileImagePath(role: "member" | "trainer", profileId: string, 
   return `${role}/${profileId}${ext}`;
 }
 
+export function sniffCertificate(buffer: Buffer) {
+  const image = sniffImage(buffer);
+  if (image) return image;
+  if (buffer.length >= 5 && buffer.toString("ascii", 0, 5) === "%PDF-") {
+    return { ext: ".pdf", type: "application/pdf" };
+  }
+  return null;
+}
+
 export function sniffImage(buffer: Buffer) {
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
     return { ext: ".jpg", type: "image/jpeg" };
@@ -174,4 +183,54 @@ export class StorageService {
     if (!client) return;
     await client.storage.from(this.siteBucket()).remove([path]);
   }
+
+  private certificateBucket() {
+    return process.env.CERTIFICATE_BUCKET || "trainer-certificates";
+  }
+
+  async uploadCertificate(file: Express.Multer.File) {
+    const sniffed = checkedCertificate(file);
+    const client = this.getClient();
+    if (!client) {
+      throw new BadRequestException("Storage is not connected, so this certificate cannot be saved. Check the trainer-certificates bucket.");
+    }
+    const path = `${randomUUID()}${sniffed.ext}`;
+    const { error } = await client.storage.from(this.certificateBucket()).upload(path, file.buffer, {
+      contentType: sniffed.type,
+      upsert: false,
+    });
+    if (error) throw new BadRequestException(error.message || "Could not store the certificate");
+    return { path };
+  }
+
+  async certificateSignedUrl(path: string) {
+    const client = this.getClient();
+    if (!client) {
+      throw new BadRequestException("Storage is not connected, so this file cannot be opened.");
+    }
+    const { data, error } = await client.storage.from(this.certificateBucket()).createSignedUrl(path, 60);
+    if (error || !data?.signedUrl) {
+      throw new BadRequestException("This file could not be opened. Try again.");
+    }
+    return data.signedUrl;
+  }
+
+  async removeCertificate(path: string | null) {
+    if (!path || !/^[0-9a-f-]{36}\.(jpg|png|webp|pdf)$/i.test(path)) return;
+    const client = this.getClient();
+    if (!client) return;
+    await client.storage.from(this.certificateBucket()).remove([path]);
+  }
+}
+
+const CERTIFICATE_LIMIT = 5 * 1024 * 1024;
+
+export function checkedCertificate(file: Express.Multer.File | undefined) {
+  if (!file?.buffer?.length) throw new BadRequestException("Choose a JPG, PNG, WebP, or PDF file.");
+  if (file.size > CERTIFICATE_LIMIT || file.buffer.length > CERTIFICATE_LIMIT) {
+    throw new BadRequestException("Files must be 5 MB or smaller.");
+  }
+  const sniffed = sniffCertificate(file.buffer);
+  if (!sniffed) throw new BadRequestException("Use a JPG, PNG, WebP, or PDF file.");
+  return sniffed;
 }

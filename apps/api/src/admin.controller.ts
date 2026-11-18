@@ -13,14 +13,16 @@ import {
   UseInterceptors,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
-import { Prisma, Role } from "@prisma/client";
-import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Max, Min } from "class-validator";
+import { Prisma } from "@prisma/client";
+import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength } from "class-validator";
 import { memoryStorage } from "multer";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
+import { confirmPassword } from "./auth/confirm-password";
 import { DenyCancellationDto } from "./booking/cancellation";
 import { BookingService } from "./booking/booking.service";
 import { PrismaService } from "./prisma";
+import { RoleChangeService } from "./roles/role-change.service";
 import { StorageService } from "./storage";
 import { clearSiteCache } from "./site.controller";
 
@@ -45,7 +47,12 @@ class SettingsDto {
   @IsOptional() @IsInt() @Min(0) @Max(100) emergencyTrainerSharePercent?: number;
 }
 
+class PasswordBody {
+  @IsString() @MinLength(1) password!: string;
+}
+
 class RejectDto {
+  @IsString() @MinLength(1) password!: string;
   @IsOptional() @IsString() reason?: string;
 }
 
@@ -56,7 +63,8 @@ class AnnouncementDto {
 }
 
 class RoleDto {
-  @IsString() role!: Role;
+  @IsIn(["member", "trainer", "admin"]) role!: "member" | "trainer" | "admin";
+  @IsString() @MinLength(1) password!: string;
 }
 
 @Controller("admin")
@@ -66,6 +74,7 @@ export class AdminController {
     private readonly prisma: PrismaService,
     private readonly booking: BookingService,
     private readonly storage: StorageService,
+    private readonly roles: RoleChangeService,
   ) {}
 
   @Get("dashboard")
@@ -114,6 +123,47 @@ export class AdminController {
           take: 1,
           include: { membership: { include: { plan: true } } },
         },
+        trainer: {
+          select: {
+            id: true,
+            bio: true,
+            specialization: true,
+            shiftStart: true,
+            shiftEnd: true,
+            isActive: true,
+            showOnWebsite: true,
+            certificates: {
+              orderBy: { createdAt: "desc" },
+              select: {
+                id: true,
+                title: true,
+                issuer: true,
+                issuedOn: true,
+                status: true,
+                rejectReason: true,
+                showOnWebsite: true,
+              },
+            },
+            appointments: {
+              where: { startsAt: { gte: new Date() }, status: { in: ["paid", "approved"] } },
+              orderBy: { startsAt: "asc" },
+              take: 3,
+              select: { id: true, startsAt: true, status: true, member: { select: { fullName: true } } },
+            },
+          },
+        },
+        chosenTrainer: { select: { profile: { select: { fullName: true } } } },
+        appointments: {
+          where: { startsAt: { gte: new Date() }, status: { notIn: ["cancelled", "expired", "no_show"] } },
+          orderBy: { startsAt: "asc" },
+          take: 3,
+          select: {
+            id: true,
+            startsAt: true,
+            status: true,
+            trainer: { select: { profile: { select: { fullName: true } } } },
+          },
+        },
       },
     });
   }
@@ -151,9 +201,17 @@ export class AdminController {
     return { ok: true };
   }
 
+  @Get("roles")
+  @Roles("super_admin")
+  rolesList() {
+    return this.roles.list();
+  }
+
   @Patch("users/:id/role")
-  setRole(@Param("id") id: string, @Body() body: RoleDto) {
-    return this.prisma.profile.update({ where: { id }, data: { role: body.role } });
+  @Roles("super_admin")
+  async setRole(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: RoleDto) {
+    await confirmPassword(user.email, body.password);
+    return this.roles.change(user, id, body.role);
   }
 
   @Get("trainers")
@@ -248,7 +306,8 @@ export class AdminController {
   }
 
   @Post("memberships/:id/verify")
-  async verifyMembership(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+  async verifyMembership(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: PasswordBody) {
+    await confirmPassword(user.email, body.password);
     const row = await this.prisma.membership.findUnique({ where: { id }, include: { plan: true } });
     if (!row || row.status !== "pending") throw new BadRequestException("Only a pending membership payment can be verified");
     const startsAt = new Date();
@@ -266,6 +325,7 @@ export class AdminController {
 
   @Post("memberships/:id/reject")
   async rejectMembership(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: RejectDto) {
+    await confirmPassword(user.email, body.password);
     const row = await this.prisma.membership.findUnique({ where: { id } });
     if (!row || row.status !== "pending") throw new BadRequestException("Only a pending membership payment can be rejected");
     return this.prisma.membership.update({
@@ -294,13 +354,14 @@ export class AdminController {
   }
 
   @Post("memberships/:id/refund")
-  async refundMembership(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+  async refundMembership(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: PasswordBody) {
+    await confirmPassword(user.email, body.password);
     const request = await this.prisma.refundRequest.findFirst({
       where: { membershipId: id, status: "pending" },
       orderBy: { createdAt: "desc" },
     });
     if (!request) throw new BadRequestException("This member has not requested a refund");
-    return this.approveRefundRequest(user, request.id);
+    return this.applyRefund(user, request.id);
   }
 
   @Get("payments")
@@ -317,26 +378,34 @@ export class AdminController {
   }
 
   @Post("payments/:id/verify")
-  verify(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+  async verify(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: PasswordBody) {
+    await confirmPassword(user.email, body.password);
     return this.booking.verifyPayment(user.id, id, true);
   }
 
   @Post("payments/:id/reject")
-  reject(
+  async reject(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
-    @Body() body: { reason?: string },
+    @Body() body: RejectDto,
   ) {
+    await confirmPassword(user.email, body.password);
     return this.booking.verifyPayment(user.id, id, false, body.reason);
   }
 
   @Post("refunds/:id/sent")
-  refundSent(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+  async refundSent(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: PasswordBody) {
+    await confirmPassword(user.email, body.password);
     return this.booking.markRefundSent(user.id, id);
   }
 
   @Post("refund-requests/:id/approve")
-  async approveRefundRequest(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+  async approveRefundRequest(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: PasswordBody) {
+    await confirmPassword(user.email, body.password);
+    return this.applyRefund(user, id);
+  }
+
+  private async applyRefund(user: AuthUser, id: string) {
     const row = await this.prisma.refundRequest.findUnique({
       where: { id },
       include: { membership: { include: { refund: true } } },
@@ -369,6 +438,7 @@ export class AdminController {
 
   @Post("refund-requests/:id/deny")
   async denyRefundRequest(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: RejectDto) {
+    await confirmPassword(user.email, body.password);
     const row = await this.prisma.refundRequest.findUnique({ where: { id } });
     if (!row || row.status !== "pending") throw new BadRequestException("Only a pending refund request can be denied");
     return this.prisma.refundRequest.update({
@@ -419,12 +489,14 @@ export class AdminController {
   }
 
   @Post("cancellation-requests/:id/approve")
-  approveCancellation(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+  async approveCancellation(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: PasswordBody) {
+    await confirmPassword(user.email, body.password);
     return this.booking.approveCancellation(user.id, id);
   }
 
   @Post("cancellation-requests/:id/deny")
-  denyCancellation(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: DenyCancellationDto) {
+  async denyCancellation(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: DenyCancellationDto) {
+    await confirmPassword(user.email, body.password);
     return this.booking.denyCancellation(user.id, id, body.denyNote);
   }
 
@@ -465,51 +537,6 @@ export class AdminController {
         createdById: user.id,
       },
     });
-  }
-
-  @Get("reports")
-  async reports() {
-    const [verified, mayaMemberships, staffMemberships, queued, sent, totalRefunds, byStatus] = await Promise.all([
-      this.prisma.payment.aggregate({
-        where: { status: "verified" },
-        _count: { _all: true },
-        _sum: { amountPhp: true },
-      }),
-      this.prisma.mayaCheckout.aggregate({
-        where: { purpose: "membership", status: "paid", applied: true },
-        _count: { _all: true },
-        _sum: { amountPhp: true },
-      }),
-      this.prisma.membership.findMany({
-        where: { reviewedById: { not: null }, status: { in: ["active", "expired", "cancelled"] } },
-        select: { plan: { select: { pricePhp: true } } },
-      }),
-      this.prisma.refund.aggregate({
-        where: { status: "queued" },
-        _sum: { amountPhp: true },
-      }),
-      this.prisma.refund.aggregate({
-        where: { status: "sent" },
-        _sum: { amountPhp: true },
-      }),
-      this.prisma.refund.aggregate({ _sum: { amountPhp: true } }),
-      this.prisma.appointment.groupBy({
-        by: ["status"],
-        _count: true,
-      }),
-    ]);
-    const sessionPhp = Number(verified._sum.amountPhp || 0);
-    const mayaPhp = Number(mayaMemberships._sum.amountPhp || 0);
-    const staffPhp = staffMemberships.reduce((sum, row) => sum + Number(row.plan.pricePhp), 0);
-    const refundsSentPhp = Number(sent._sum.amountPhp || 0);
-    return {
-      verifiedPayments: verified._count._all + mayaMemberships._count._all + staffMemberships.length,
-      revenuePhp: sessionPhp + mayaPhp + staffPhp - refundsSentPhp,
-      refundsQueuedPhp: Number(queued._sum.amountPhp || 0),
-      refundsSentPhp,
-      refundTotalPhp: Number(totalRefunds._sum.amountPhp || 0),
-      appointments: byStatus,
-    };
   }
 
 }

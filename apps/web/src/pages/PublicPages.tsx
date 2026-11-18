@@ -10,7 +10,7 @@ import {
   TrainersSection,
 } from "../components/SiteSections";
 import { Modal } from "../components/ui";
-import { usePublicSite, type PublicImage } from "../lib/publicSite";
+import { blankSite, usePublicSite, type PublicImage } from "../lib/publicSite";
 
 function Frame({
   me,
