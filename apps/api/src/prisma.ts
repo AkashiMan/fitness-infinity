@@ -2,6 +2,7 @@ import { Injectable, OnModuleInit } from "@nestjs/common";
 import { PrismaPg } from "./generated/pg-adapter.js";
 import { PrismaClient } from "@prisma/client";
 import "./compiler-files.js";
+import { pgBridgeStream } from "./pg-bridge-stream.js";
 
 export type BlockedSlotRecord = {
   id: string;
@@ -115,9 +116,32 @@ export function memberFoodLogs(client: object): MemberFoodLogDelegate {
   return (client as unknown as { foodLog: MemberFoodLogDelegate }).foodLog;
 }
 
+export function databaseSettings() {
+  const preferred = process.env.SUPABASE_DATABASE_URL?.trim();
+  const fallback = process.env.DATABASE_URL?.trim();
+  const url = preferred || fallback || "";
+  const source = preferred ? "SUPABASE_DATABASE_URL" : fallback ? "DATABASE_URL" : "missing";
+  let host: string | null = null;
+  let port: number | null = null;
+  if (url) {
+    try {
+      const parsed = new URL(url);
+      const parsedPort = Number(parsed.port || (parsed.protocol === "postgresql:" ? 5432 : 0));
+      if (parsed.hostname && parsedPort) {
+        host = parsed.hostname;
+        port = parsedPort;
+      }
+    } catch {
+      host = null;
+      port = null;
+    }
+  }
+  return { url, source, host, port };
+}
+
 function databaseUrl() {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL is not set");
+  const { url } = databaseSettings();
+  if (!url) throw new Error("SUPABASE_DATABASE_URL is not set");
   return url;
 }
 
@@ -125,11 +149,16 @@ function databaseUrl() {
 export class PrismaService extends PrismaClient implements OnModuleInit {
   constructor() {
     const connectionString = databaseUrl();
+    const bridgeUrl = process.env.PG_BRIDGE_URL?.trim();
+    const bridgeSecret = process.env.BRIDGE_SECRET?.trim();
     super({
       adapter: new PrismaPg({
         connectionString,
         max: 1,
-        ssl: connectionString.includes("supabase.com") ? { rejectUnauthorized: false } : undefined,
+        idleTimeoutMillis: bridgeUrl ? 1000 : undefined,
+        connectionTimeoutMillis: 20000,
+        ssl: /supabase\.(com|co)\b/i.test(connectionString) ? { rejectUnauthorized: false } : undefined,
+        stream: bridgeUrl && bridgeSecret ? pgBridgeStream(bridgeUrl, bridgeSecret) : undefined,
       }),
     });
   }

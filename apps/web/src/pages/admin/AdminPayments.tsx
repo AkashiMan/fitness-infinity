@@ -11,6 +11,7 @@ export function AdminPayments() {
   const [requests, setRequests] = useState<any[]>([]);
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [denyNote, setDenyNote] = useState("");
+  const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
   const confirmAction = useConfirm();
 
@@ -72,21 +73,26 @@ export function AdminPayments() {
                   <td className="row">
                     <button className="btn success" onClick={() => confirmAction({
                       title: "Approve payment",
-                      message: "Are you sure you want to approve this payment?",
+                      message: "Are you sure you want to approve this payment? Enter your password to continue.",
                       confirmLabel: "Approve",
                       tone: "success",
                       success: "Payment approved",
-                      run: async () => { await api(`/admin/memberships/${row.id}/verify`, { method: "POST" }); await load(); },
+                      password: true,
+                      run: async (_reason, password) => {
+                        await api(`/admin/memberships/${row.id}/verify`, { method: "POST", body: JSON.stringify({ password }) });
+                        await load();
+                      },
                     })}>Verify</button>
                     <button className="btn danger" onClick={() => confirmAction({
                       title: "Reject payment",
-                      message: "Are you sure you want to reject this payment?",
+                      message: "Are you sure you want to reject this payment? Enter your password to continue.",
                       confirmLabel: "Reject",
                       tone: "danger",
                       reason: true,
+                      password: true,
                       success: "Payment rejected",
-                      run: async (reason) => {
-                        await api(`/admin/memberships/${row.id}/reject`, { method: "POST", body: JSON.stringify({ reason: reason || undefined }) });
+                      run: async (reason, password) => {
+                        await api(`/admin/memberships/${row.id}/reject`, { method: "POST", body: JSON.stringify({ reason: reason || undefined, password }) });
                         await load();
                       },
                     })}>Reject</button>
@@ -114,7 +120,7 @@ export function AdminPayments() {
                   <div className="row">
                     <StatusChip status={row.status} />
                     {row.status === "pending" ? (
-                      <button className="btn" type="button" onClick={() => { setReviewId(row.id); setDenyNote(""); }}>Review</button>
+                      <button className="btn" type="button" onClick={() => { setReviewId(row.id); setDenyNote(""); setPassword(""); }}>Review</button>
                     ) : null}
                   </div>
                 </div>
@@ -126,30 +132,32 @@ export function AdminPayments() {
       <Modal
         open={Boolean(review)}
         title="Cancellation request"
-        onClose={() => setReviewId(null)}
-        dirty={denyNote.trim().length > 0}
+        onClose={() => { setReviewId(null); setPassword(""); }}
+        dirty={denyNote.trim().length > 0 || password.trim().length > 0}
         footer={review?.status === "pending" ? (
           <>
-            <button className="btn success" type="button" onClick={async () => {
+            <button className="btn success" type="button" disabled={!password.trim()} onClick={async () => {
               if (!review) return;
               try {
-                await api(`/admin/cancellation-requests/${review.id}/approve`, { method: "POST" });
+                await api(`/admin/cancellation-requests/${review.id}/approve`, { method: "POST", body: JSON.stringify({ password }) });
                 setReviewId(null);
+                setPassword("");
                 setErr("");
                 await load();
               } catch (e) {
                 setErr(e instanceof Error ? e.message : "Could not approve");
               }
             }}>Approve</button>
-            <button className="btn danger" type="button" onClick={async () => {
+            <button className="btn danger" type="button" disabled={!password.trim()} onClick={async () => {
               if (!review) return;
               try {
                 await api(`/admin/cancellation-requests/${review.id}/deny`, {
                   method: "POST",
-                  body: JSON.stringify({ denyNote: denyNote.trim() || undefined }),
+                  body: JSON.stringify({ denyNote: denyNote.trim() || undefined, password }),
                 });
                 setReviewId(null);
                 setDenyNote("");
+                setPassword("");
                 setErr("");
                 await load();
               } catch (e) {
@@ -168,10 +176,16 @@ export function AdminPayments() {
             <p>{review.reason}</p>
             <p>Refund {pesoCents(review.refundAmountPhp)}. Trainer share {pesoCents(review.trainerSharePhp)}.</p>
             {review.status === "pending" ? (
-              <label className="field">
-                <span>Deny note</span>
-                <textarea value={denyNote} maxLength={300} onChange={(e) => setDenyNote(e.target.value)} />
-              </label>
+              <>
+                <label className="field">
+                  <span>Your password</span>
+                  <input type="password" autoComplete="current-password" value={password} placeholder="Enter your password" onChange={(event) => setPassword(event.target.value)} />
+                </label>
+                <label className="field">
+                  <span>Deny note</span>
+                  <textarea value={denyNote} maxLength={300} onChange={(e) => setDenyNote(e.target.value)} />
+                </label>
+              </>
             ) : null}
           </>
         ) : null}
@@ -193,11 +207,15 @@ export function AdminPayments() {
                   {row.status === "queued" ? (
                     <button className="btn" onClick={() => confirmAction({
                       title: "Mark refund sent",
-                      message: "Are you sure you want to mark this refund as sent?",
+                      message: "Are you sure you want to mark this refund as sent? Enter your password to continue.",
                       confirmLabel: "Mark sent",
                       tone: "primary",
+                      password: true,
                       success: "Refund marked sent",
-                      run: async () => { await api(`/admin/refunds/${row.id}/sent`, { method: "POST" }); await load(); },
+                      run: async (_reason, password) => {
+                        await api(`/admin/refunds/${row.id}/sent`, { method: "POST", body: JSON.stringify({ password }) });
+                        await load();
+                      },
                     })}>Mark sent</button>
                   ) : null}
                 </div>

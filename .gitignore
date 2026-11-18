@@ -1,5 +1,9 @@
 node_modules
 dist
+*.tsbuildinfo
+fitness-infinity-api.zip
+apps/web/fitness-infinity-site.zip
+.godaddy-api-staging
 .env
 .env.local
 .env.*.local

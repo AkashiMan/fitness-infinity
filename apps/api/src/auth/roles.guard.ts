@@ -14,9 +14,11 @@ export class RolesGuard implements CanActivate {
     ]);
     if (!roles?.length) return true;
     const user = context.switchToHttp().getRequest().user;
-    if (!user || !roles.includes(user.role)) {
-      throw new ForbiddenException("You cannot access this workspace");
-    }
-    return true;
+    if (!user) throw new ForbiddenException("You cannot access this workspace");
+    if (roles.includes(user.role)) return true;
+    // A super admin can open every admin route. A route that lists only
+    // super_admin stays closed to a regular admin.
+    if (user.role === "super_admin" && roles.includes("admin")) return true;
+    throw new ForbiddenException("You cannot access this workspace");
   }
 }

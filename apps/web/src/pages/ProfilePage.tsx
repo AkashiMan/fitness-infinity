@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "../lib/api";
+import { roleName } from "../lib/roles";
 import { Me } from "../App";
 import { PageHeader, QrImage, SectionCard, useConfirm } from "../components/ui";
 
@@ -78,7 +79,7 @@ export function ProfilePage({ me, onUpdated }: { me: Me; onUpdated: (me: Me) => 
           </div>
           <div>
             <div className="muted">Account type</div>
-            <p style={{ textTransform: "capitalize" }}>{me.role}</p>
+            <p>{roleName(me.role)}</p>
           </div>
         </div>
         <div className="field-grid">

@@ -9,15 +9,15 @@ import { MenuToggleIcon, useConfirm } from "./ui";
 
 const prefetchPaths = {
   member: ["/member/overview", "/member/announcements", "/member/plans", "/member/memberships", "/member/appointments", "/member/trainers", "/member/food"],
-  trainer: ["/trainer/overview", "/trainer/announcements", "/trainer/appointments", "/trainer/weekly-hours", "/trainer/blocks", "/trainer/members"],
-  admin: ["/admin/dashboard", "/admin/members", "/admin/plans", "/admin/trainers", "/admin/memberships", "/admin/payments", "/admin/announcements", "/admin/reports", "/admin/settings", "/admin/site"],
+  trainer: ["/trainer/overview", "/trainer/announcements", "/trainer/appointments", "/trainer/weekly-hours", "/trainer/blocks", "/trainer/members", "/trainer/certificates"],
+  admin: ["/admin/dashboard", "/admin/members", "/admin/plans", "/admin/memberships", "/admin/payments", "/admin/announcements", "/admin/reports", "/admin/settings", "/admin/site"],
 } as const;
 
 const nav = {
   admin: [
     ["Dashboard", "/admin"],
     ["Members", "/admin/members"],
-    ["Trainers", "/admin/trainers"],
+    ["Attendance", "/admin/attendance"],
     ["Packages", "/admin/packages"],
     ["Payments", "/admin/payments"],
     ["Website", "/admin/website"],
@@ -28,6 +28,7 @@ const nav = {
   ],
   member: [
     ["Home", "/member"],
+    ["My QR", "/member/attendance"],
     ["Membership", "/member/packages"],
     ["Book a Trainer", "/member/book"],
     ["Diet Plan", "/member/food"],
@@ -38,11 +39,12 @@ const nav = {
     ["Availability", "/trainer/availability"],
     ["Appointments", "/trainer/appointments"],
     ["Members", "/trainer/members"],
+    ["Certificates", "/trainer/certificates"],
     ["Profile", "/trainer/profile"],
   ],
 } as const;
 
-const roleLabel = { admin: "Workspace admin", trainer: "Trainer", member: "Member" };
+const roleLabel = { admin: "Workspace admin", trainer: "Trainer", member: "Member", super_admin: "Super admin" };
 
 function NavGlyph({ label }: { label: string }) {
   const common = {
@@ -56,6 +58,8 @@ function NavGlyph({ label }: { label: string }) {
   };
   if (label === "Dashboard") return <svg {...common}><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>;
   if (label === "Members") return <svg {...common}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="3" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a3 3 0 0 1 0 5.75" /></svg>;
+  if (label === "Attendance") return <svg {...common}><rect x="6" y="4" width="12" height="16" rx="2" /><path d="M9 4.5h6v2H9z" /><path d="m8.5 12 2 2 4-4" /></svg>;
+  if (label === "My QR") return <svg {...common}><rect x="4" y="4" width="6" height="6" /><rect x="14" y="4" width="6" height="6" /><rect x="4" y="14" width="6" height="6" /><path d="M14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z" /></svg>;
   if (label === "Trainers") return <svg {...common}><path d="M6 8v8M18 8v8M4 10v4M20 10v4M6 12h12" /></svg>;
   if (label === "Packages") return <svg {...common}><path d="M12 3 4 7v10l8 4 8-4V7l-8-4Z" /><path d="M12 7v10" /></svg>;
   if (label === "Payments") return <svg {...common}><rect x="3" y="6" width="18" height="13" rx="2" /><path d="M3 10h18M7 15h4" /></svg>;
@@ -63,6 +67,8 @@ function NavGlyph({ label }: { label: string }) {
   if (label === "Settings") return <svg {...common}><circle cx="12" cy="12" r="3" /><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" /></svg>;
   if (label === "Announcements") return <svg {...common}><path d="M4 10v4l10 4V6L4 10Z" /><path d="M14 8.5a4 4 0 0 1 0 7" /><path d="M7 14v4" /></svg>;
   if (label === "Reports") return <svg {...common}><path d="M4 19V9M10 19V5M16 19v-7M22 19H2" /></svg>;
+  if (label === "Certificates") return <svg {...common}><circle cx="12" cy="9" r="5" /><path d="M8.5 13.5 7 21l5-2 5 2-1.5-7.5" /></svg>;
+  if (label === "Roles") return <svg {...common}><circle cx="8" cy="14" r="4" /><path d="m11 12 9-9" /><path d="m16 7 2 2" /><path d="m18 5 2 2" /></svg>;
   if (label === "Profile") return <svg {...common}><circle cx="12" cy="8" r="3" /><path d="M5 19a7 7 0 0 1 14 0" /></svg>;
   if (label === "Home") return <svg {...common}><path d="m4 11 8-7 8 7" /><path d="M6 10v9h12v-9" /></svg>;
   if (label === "Book a Trainer") return <svg {...common}><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M4 10h16" /><path d="m9 15 2 2 4-4" /></svg>;
@@ -98,7 +104,7 @@ export function AppShell({
   const [open, setOpen] = useState(false);
   const [dark, setDark] = useState(me.darkMode);
   const links = nav[area];
-  const current = [...links].reverse().find(([, to]) => location.pathname === to || location.pathname.startsWith(`${to}/`));
+  const current = [...links].reverse().find(([, to]) => location.pathname === to || (to !== `/${area}` && location.pathname.startsWith(`${to}/`)));
   const crumb = current?.[0] || "Home";
   const initials = (me.fullName || me.email || "FI")
     .split(" ")
@@ -139,7 +145,8 @@ export function AppShell({
   }, [location.pathname]);
 
   useEffect(() => {
-    prefetch([...prefetchPaths[area]]);
+    const paths: string[] = [...prefetchPaths[area]];
+    prefetch(paths);
   }, [area]);
 
   function signOut() {
@@ -180,7 +187,7 @@ export function AppShell({
           <div className="avatar" aria-hidden="true">{me.avatarUrl ? <img src={me.avatarUrl} alt="" /> : initials}</div>
           <div>
             <strong>{me.fullName || me.email}</strong>
-            <div className="muted">{roleLabel[area]}</div>
+            <div className="muted">{me.role === "super_admin" ? roleLabel.super_admin : roleLabel[area]}</div>
           </div>
         </div>
         {(area === "admin"
@@ -234,7 +241,7 @@ export function AppShell({
           >
             <MenuToggleIcon open={open} />
           </button>
-          <p className="crumb">{roleLabel[area]} <span>›</span> {crumb}</p>
+          <p className="crumb">{me.role === "super_admin" ? roleLabel.super_admin : roleLabel[area]} <span>›</span> {crumb}</p>
           <div className="topbar-tools">
             {area === "member" || area === "trainer" ? (
               <AnnouncementBell path={area === "member" ? "/member/announcements" : "/trainer/announcements"} />

@@ -19,6 +19,18 @@ enum Role {
   admin
   member
   trainer
+  super_admin
+}
+
+enum CertificateStatus {
+  pending
+  verified
+  rejected
+}
+
+enum AttendanceMethod {
+  qr
+  manual
 }
 
 enum MembershipStatus {
@@ -118,6 +130,12 @@ model Profile {
   cancellationRequests CancellationRequest[]
   cancellationReviews  CancellationRequest[] @relation("CancellationReviewer")
   mayaCheckouts        MayaCheckout[]
+  roleChanges          RoleChange[] @relation("RoleChangeSubject")
+  roleChangesMade      RoleChange[] @relation("RoleChangeActor")
+  certificatesReviewed TrainerCertificate[] @relation("CertificateReviewer")
+  attendances          Attendance[] @relation("AttendanceMember")
+  attendancesScanned   Attendance[] @relation("AttendanceScanner")
+  attendanceDeletions  AttendanceDeletion[]
 
   @@map("profiles")
 }
@@ -141,6 +159,7 @@ model Trainer {
   blockedSlots TrainerBlockedSlot[]
   appointments Appointment[]
   members      Profile[] @relation("MemberTrainer")
+  certificates TrainerCertificate[]
 
   @@map("trainers")
 }
@@ -182,6 +201,7 @@ model Membership {
   refund         Refund?
   refundRequests RefundRequest[]
   mayaCheckouts  MayaCheckout[]
+  attendances    Attendance[]
 
   @@index([memberId, status])
   @@map("memberships")
@@ -470,6 +490,72 @@ model SiteSettings {
   updatedAt     DateTime @updatedAt @map("updated_at")
 
   @@map("site_settings")
+}
+
+model RoleChange {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  user        Profile  @relation("RoleChangeSubject", fields: [userId], references: [id], onDelete: Cascade)
+  oldRole     Role     @map("old_role")
+  newRole     Role     @map("new_role")
+  changedById String?  @map("changed_by_id") @db.Uuid
+  changedBy   Profile? @relation("RoleChangeActor", fields: [changedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("role_changes")
+}
+
+model TrainerCertificate {
+  id              String            @id @default(uuid()) @db.Uuid
+  trainerId       String            @map("trainer_id") @db.Uuid
+  trainer         Trainer           @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  title           String
+  issuer          String
+  issuedOn        DateTime          @map("issued_on") @db.Date
+  fileStoragePath String            @map("file_storage_path")
+  status          CertificateStatus @default(pending)
+  rejectReason    String?           @map("reject_reason")
+  showOnWebsite   Boolean           @default(false) @map("show_on_website")
+  reviewedById    String?           @map("reviewed_by_id") @db.Uuid
+  reviewedBy      Profile?          @relation("CertificateReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt      DateTime?         @map("reviewed_at")
+  createdAt       DateTime          @default(now()) @map("created_at")
+
+  @@index([trainerId])
+  @@index([status, createdAt])
+  @@map("trainer_certificates")
+}
+
+model Attendance {
+  id                 String           @id @default(uuid()) @db.Uuid
+  memberId           String           @map("member_id") @db.Uuid
+  member             Profile          @relation("AttendanceMember", fields: [memberId], references: [id], onDelete: Cascade)
+  checkedInAt        DateTime         @default(now()) @map("checked_in_at")
+  localDate          DateTime         @map("local_date") @db.Date
+  method             AttendanceMethod
+  scannedById        String           @map("scanned_by_id") @db.Uuid
+  scannedBy          Profile          @relation("AttendanceScanner", fields: [scannedById], references: [id], onDelete: Restrict)
+  membershipId       String?          @map("membership_id") @db.Uuid
+  membership         Membership?      @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  membershipStatus   String           @map("membership_status")
+  createdAt          DateTime         @default(now()) @map("created_at")
+
+  @@unique([memberId, localDate])
+  @@index([localDate])
+  @@map("attendance")
+}
+
+model AttendanceDeletion {
+  id           String   @id @default(uuid()) @db.Uuid
+  attendanceId String   @map("attendance_id") @db.Uuid
+  deletedById  String?  @map("deleted_by_id") @db.Uuid
+  deletedBy    Profile? @relation(fields: [deletedById], references: [id], onDelete: SetNull)
+  reason       String
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("attendance_deletions")
 }
 
 model SiteImage {

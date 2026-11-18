@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import type { Me } from "../App";
 import { hasContact, siteNav, usePublicSite, type PublicSettings } from "../lib/publicSite";
+import { workspacePath } from "../lib/roles";
 
 export function SiteChrome({
   me,
@@ -48,7 +49,7 @@ export function SiteChrome({
             ))}
           </nav>
           <div className="site-nav-actions">
-            {me ? <NavLink className="btn" to={`/${me.role}`}>Dashboard</NavLink> : (
+            {me ? <NavLink className="btn" to={workspacePath(me.role)}>Dashboard</NavLink> : (
               <>
                 <NavLink className="btn secondary" to="/login">Login</NavLink>
                 <NavLink className="btn" to="/register">Join now</NavLink>
@@ -74,7 +75,7 @@ export function SiteChrome({
             <NavLink key={link.to} to={link.to} end={link.end} className={({ isActive }) => isActive ? "on" : undefined} onClick={() => setOpen(false)}>{link.label}</NavLink>
           ))}
           <div className="site-drawer-actions">
-            {me ? <NavLink className="btn" to={`/${me.role}`} onClick={() => setOpen(false)}>Dashboard</NavLink> : (
+            {me ? <NavLink className="btn" to={workspacePath(me.role)} onClick={() => setOpen(false)}>Dashboard</NavLink> : (
               <>
                 <NavLink className="btn secondary" to="/login" onClick={() => setOpen(false)}>Login</NavLink>
                 <NavLink className="btn" to="/register" onClick={() => setOpen(false)}>Join now</NavLink>
@@ -100,7 +101,7 @@ export function SiteChrome({
             <p>Membership</p>
             <NavLink to="/membership">Membership plans</NavLink>
             <NavLink to="/register">Register</NavLink>
-            {me ? <NavLink to={`/${me.role}`}>Dashboard</NavLink> : <NavLink to="/login">Login</NavLink>}
+            {me ? <NavLink to={workspacePath(me.role)}>Dashboard</NavLink> : <NavLink to="/login">Login</NavLink>}
           </nav>
           <div>
             <p>Contact</p>
