@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, readCache } from "../../lib/api";
-import { fmt, manilaMonthBounds, manilaMonthGrid, shiftMonth } from "../../lib/time";
+import { clockRange, fmt, manilaMonthBounds, manilaMonthGrid, shiftMonth, ymd } from "../../lib/time";
 import { PageHeader, SectionCard, SkeletonText, useConfirm } from "../../components/ui";
 
 const NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const BOOKED = new Set(["awaiting_payment", "verifying", "paid", "approved", "completed", "no_show"]);
 
 type DayRule = { weekday: number; enabled: boolean; startTime: string; endTime: string };
 
@@ -31,6 +32,7 @@ export function TrainerAvailability() {
   const [cursor, setCursor] = useState(new Date());
   const [slots, setSlots] = useState<any[]>([]);
   const [blocks, setBlocks] = useState<any[]>(() => readCache<any[]>("/trainer/blocks") ?? []);
+  const [appointments, setAppointments] = useState<any[]>(() => readCache<any[]>("/trainer/appointments") ?? []);
   const [selected, setSelected] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
@@ -42,12 +44,14 @@ export function TrainerAvailability() {
   const month = useMemo(() => manilaMonthBounds(cursor), [cursor]);
 
   async function loadMonth() {
-    const [open, blocked] = await Promise.all([
+    const [open, blocked, booked] = await Promise.all([
       api<any[]>(`/trainer/slots?from=${month.from.toISOString()}&to=${month.to.toISOString()}`),
       api<any[]>("/trainer/blocks"),
+      api<any[]>("/trainer/appointments"),
     ]);
     setSlots(open);
     setBlocks(blocked);
+    setAppointments(booked);
   }
 
   useEffect(() => {
@@ -72,6 +76,8 @@ export function TrainerAvailability() {
 
   const openKeys = useMemo(() => new Set(slots.map((slot) => fmt(slot.startsAt, "yyyy-MM-dd"))), [slots]);
   const blockedKeys = useMemo(() => new Set(blocks.map((row) => fmt(row.startsAt, "yyyy-MM-dd"))), [blocks]);
+  const bookedKeys = useMemo(() => new Set(appointments.filter((row) => BOOKED.has(row.status)).map((row) => fmt(row.startsAt, "yyyy-MM-dd"))), [appointments]);
+  const todayKey = ymd(new Date());
   const daySlots = slots.filter((slot) => fmt(slot.startsAt, "yyyy-MM-dd") === selected);
   const dayBlocks = blocks.filter((row) => fmt(row.startsAt, "yyyy-MM-dd") === selected);
 
@@ -202,13 +208,29 @@ export function TrainerAvailability() {
             {manilaMonthGrid(month.y, month.m).map((cell) => cell.day == null ? <div key={cell.key} /> : (
               <button
                 key={cell.key}
-                className={`day${openKeys.has(cell.key) || blockedKeys.has(cell.key) ? " open" : ""}${selected === cell.key ? " on" : ""}`}
+                className={`day${openKeys.has(cell.key) ? " open" : ""}${blockedKeys.has(cell.key) && !openKeys.has(cell.key) ? " blocked" : ""}${bookedKeys.has(cell.key) ? " booked" : ""}${cell.key === todayKey ? " today" : ""}${selected === cell.key ? " on" : ""}`}
+                aria-pressed={selected === cell.key}
+                aria-label={[
+                  cell.key,
+                  cell.key === todayKey ? "today" : "",
+                  openKeys.has(cell.key) ? "available" : "",
+                  blockedKeys.has(cell.key) && !openKeys.has(cell.key) ? "blocked" : "",
+                  bookedKeys.has(cell.key) ? "has a booking" : "",
+                  selected === cell.key ? "selected" : "",
+                ].filter(Boolean).join(", ")}
                 onClick={() => setSelected(cell.key)}
               >
                 {cell.day}
               </button>
             ))}
           </div>
+          <ul className="cal-legend">
+            <li><i className="swatch open" aria-hidden="true" /> Available</li>
+            <li><i className="swatch blocked" aria-hidden="true" /> Blocked</li>
+            <li><i className="swatch booked" aria-hidden="true" /> Booked</li>
+            <li><i className="swatch today" aria-hidden="true" /> Today</li>
+            <li><i className="swatch on" aria-hidden="true" /> Selected</li>
+          </ul>
         </div>
         )}
       </SectionCard>

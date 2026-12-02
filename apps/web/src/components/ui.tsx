@@ -181,13 +181,15 @@ export function SectionCard({
   title,
   action,
   children,
+  className,
 }: {
   title: string;
   action?: ReactNode;
   children: ReactNode;
+  className?: string;
 }) {
   return (
-    <section className="section-card">
+    <section className={className ? `section-card ${className}` : "section-card"}>
       <div className="section-head">
         <h2>{title}</h2>
         {action}

@@ -33,6 +33,8 @@ import { TrainerAvailability } from "./pages/trainer/TrainerAvailability";
 import { TrainerAppointments } from "./pages/trainer/TrainerAppointments";
 import { TrainerMemberDetail, TrainerMembers } from "./pages/trainer/TrainerMembers";
 import { TrainerCertificates } from "./pages/trainer/TrainerCertificates";
+import { MessagesPage } from "./pages/MessagesPage";
+import { CheckInPage } from "./pages/CheckInPage";
 import { workspacePath } from "./lib/roles";
 
 export type Me = {
@@ -125,6 +127,7 @@ export default function App() {
       <Route path="/register" element={me ? <RoleRedirect role={me.role} /> : <AuthPage mode="register" onAuthed={async () => setMe(await api<Me>("/me"))} />} />
       <Route path="/privacy" element={<PrivacyPage me={me} />} />
       <Route path="/terms" element={<TermsPage me={me} />} />
+      <Route path="/check-in" element={<CheckInPage me={me} />} />
 
       <Route element={<Require me={me} role="admin" />}>
         <Route path="/admin" element={<AppShell me={me!} area="admin" onUpdated={setMe} onSignOut={() => { setMe(null); navigate("/"); }} />}>
@@ -153,6 +156,7 @@ export default function App() {
           <Route path="calendar" element={<Navigate to="/member/book" replace />} />
           <Route path="bookings" element={<Navigate to="/member/book?tab=bookings" replace />} />
           <Route path="food" element={<MemberFood />} />
+          <Route path="messages" element={<MessagesPage />} />
           <Route path="profile" element={<ProfilePage me={me!} onUpdated={setMe} />} />
         </Route>
       </Route>
@@ -164,6 +168,7 @@ export default function App() {
           <Route path="appointments" element={<TrainerAppointments />} />
           <Route path="members" element={<TrainerMembers />} />
           <Route path="members/:id" element={<TrainerMemberDetail />} />
+          <Route path="messages" element={<MessagesPage />} />
           <Route path="certificates" element={<TrainerCertificates />} />
           <Route path="profile" element={<ProfilePage me={me!} onUpdated={setMe} />} />
         </Route>

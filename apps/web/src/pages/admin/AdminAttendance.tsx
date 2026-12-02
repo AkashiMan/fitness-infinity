@@ -218,6 +218,7 @@ export function AdminAttendance() {
         <button className={tab === "records" ? "btn" : "btn secondary"} type="button" onClick={() => { stopCamera(); setTab("records"); }}>Records</button>
       </div>
       {tab === "scan" ? (
+        <>
         <div className="section-grid two">
           <SectionCard title="Camera">
             <div className="scan-stage">
@@ -296,6 +297,8 @@ export function AdminAttendance() {
             </SectionCard>
           </div>
         </div>
+        <DeskDevices />
+        </>
       ) : (
         <Records me={me} notify={notify} confirmAction={confirmAction} />
       )}
@@ -557,6 +560,45 @@ function Records({
         {dayList}
       </Modal>
     </div>
+  );
+}
+
+function DeskDevices() {
+  const [rows, setRows] = useState<{ id: string; label: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }[]>([]);
+  const [err, setErr] = useState("");
+
+  function load() {
+    return api<typeof rows>("/admin/attendance/desk-devices").then(setRows).catch((error) => {
+      setErr(error instanceof Error ? error.message : "Could not load front-desk devices");
+    });
+  }
+
+  useEffect(() => { void load(); }, []);
+
+  return (
+    <SectionCard title="Front desk devices">
+      <p className="muted">On the front-desk device, sign in, open Check-in, and choose Authorize this device. Sign out afterward. Revoking a device stops it from recording attendance.</p>
+      {err ? <p className="flash">{err}</p> : null}
+      {rows.length === 0 ? <p className="note">No front-desk devices yet.</p> : (
+        <div className="list-stack">
+          {rows.map((row) => (
+            <div className="list-row" key={row.id}>
+              <div>
+                <strong>{row.label}</strong>
+                <div className="muted">{row.revokedAt ? `Revoked ${fmt(row.revokedAt)}` : row.lastUsedAt ? `Last used ${fmt(row.lastUsedAt)}` : `Authorized ${fmt(row.createdAt)}`}</div>
+              </div>
+              {row.revokedAt ? null : (
+                <button className="btn danger" type="button" onClick={() => {
+                  api(`/admin/attendance/desk-devices/${row.id}/revoke`, { method: "POST" })
+                    .then(() => load())
+                    .catch((error) => setErr(error instanceof Error ? error.message : "Could not revoke this device"));
+                }}>Revoke</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </SectionCard>
   );
 }
 

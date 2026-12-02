@@ -263,7 +263,7 @@ export class BookingService {
       if (!day.enabled) continue;
       if (day.startTime >= day.endTime) throw new BadRequestException("End time must be after the start time");
       if (day.startTime < shiftStart || day.endTime > shiftEnd) {
-        throw new BadRequestException(`Hours must stay inside your shift ${shiftStart}–${shiftEnd}`);
+        throw new BadRequestException(`Hours must stay inside your booking hours ${shiftStart}–${shiftEnd}`);
       }
     }
     const now = new Date();

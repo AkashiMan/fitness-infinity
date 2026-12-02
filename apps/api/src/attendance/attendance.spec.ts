@@ -1,8 +1,8 @@
-import { ForbiddenException } from "@nestjs/common";
+import { ForbiddenException, HttpException, NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { manilaDay } from "../reports/range";
 import { AttendanceService } from "./attendance.service";
-import { readAttendanceToken, signAttendanceToken } from "./token";
+import { consumeAttendanceToken, readAttendanceToken, resetAttendanceTokenLimit, signAttendanceToken } from "./token";
 
 const actor = { id: "admin-1", email: "admin@gym.test", role: "admin" as const, fullName: "Sam" };
 
@@ -22,11 +22,165 @@ describe("attendance tokens", () => {
     expect(readAttendanceToken(token, secret, now + 60_000)).toEqual({ ok: false, code: "expired" });
   });
 
+  it("rejects a token that was already used at the front desk", () => {
+    resetAttendanceTokenLimit();
+    const { token } = signAttendanceToken("member-1", secret, now);
+    expect(consumeAttendanceToken(token, secret, now)).toEqual({ ok: true, memberId: "member-1" });
+    expect(consumeAttendanceToken(token, secret, now)).toEqual({ ok: false, code: "reused" });
+    expect(readAttendanceToken(token, secret, now)).toEqual({ ok: true, memberId: "member-1" });
+  });
+
   it("rejects a tampered token", () => {
     const { token } = signAttendanceToken("member-1", secret, now);
     const flipped = token.slice(0, -1) + (token.endsWith("a") ? "b" : "a");
     expect(readAttendanceToken(flipped, secret, now).ok).toBe(false);
     expect(readAttendanceToken(token, "other-secret", now)).toEqual({ ok: false, code: "invalid" });
+  });
+});
+
+describe("front desk authorization", () => {
+  it("rejects a visitor with no front-desk device", async () => {
+    const prisma = { frontDeskDevice: { findUnique: vi.fn(), update: vi.fn() }, profile: { findUnique: vi.fn() } };
+    const service = new AttendanceService(prisma as never);
+    await expect(service.deskScan("a-member-qr-token", "")).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.frontDeskDevice.findUnique).not.toHaveBeenCalled();
+    expect(prisma.profile.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown or revoked front-desk device", async () => {
+    const unknown = { frontDeskDevice: { findUnique: vi.fn().mockResolvedValue(null), update: vi.fn() }, profile: { findUnique: vi.fn() } };
+    await expect(new AttendanceService(unknown as never).deskScan("a-member-qr-token", "desk-token-that-is-long-enough")).rejects.toThrow("This device is not authorized for check-in.");
+    expect(unknown.profile.findUnique).not.toHaveBeenCalled();
+
+    const revoked = {
+      frontDeskDevice: { findUnique: vi.fn().mockResolvedValue({ id: "desk-1", revokedAt: new Date() }), update: vi.fn() },
+      profile: { findUnique: vi.fn() },
+    };
+    await expect(new AttendanceService(revoked as never).deskScan("a-member-qr-token", "desk-token-that-is-long-enough")).rejects.toThrow("This device is no longer authorized. Please contact the administrator.");
+    expect(revoked.frontDeskDevice.update).not.toHaveBeenCalled();
+    expect(revoked.profile.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("reports a database connection failure instead of treating the device as revoked", async () => {
+    const prisma = {
+      frontDeskDevice: {
+        findUnique: vi.fn().mockRejectedValue(new Error("timeout exceeded when trying to connect")),
+        update: vi.fn(),
+      },
+      profile: { findUnique: vi.fn() },
+    };
+    const error = await new AttendanceService(prisma as never)
+      .deskScan("a-member-qr-token", "desk-token-that-is-long-enough")
+      .then(() => null, (caught: unknown) => caught);
+    expect(error).toBeInstanceOf(HttpException);
+    expect((error as HttpException).getStatus()).toBe(503);
+    expect((error as HttpException).message).toBe("timeout exceeded when trying to connect");
+    expect(prisma.frontDeskDevice.update).not.toHaveBeenCalled();
+    expect(prisma.profile.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("saves revoked_at before reporting that a device was revoked", async () => {
+    const revokedAt = new Date("2026-12-02T05:00:00.000Z");
+    const prisma = {
+      frontDeskDevice: {
+        findUnique: vi.fn()
+          .mockResolvedValueOnce({ id: "desk-1", revokedAt: null })
+          .mockResolvedValueOnce({ revokedAt }),
+        update: vi.fn().mockResolvedValue({ id: "desk-1", revokedAt }),
+      },
+    };
+    await expect(new AttendanceService(prisma as never).revokeDeskDevice(actor, "desk-1")).resolves.toEqual({
+      id: "desk-1",
+      revoked: true,
+      revokedAt: revokedAt.toISOString(),
+    });
+    expect(prisma.frontDeskDevice.update).toHaveBeenCalledWith({
+      where: { id: "desk-1" },
+      data: { revokedAt: expect.any(Date) },
+    });
+  });
+
+  it("does not report success when revoked_at was not saved", async () => {
+    const prisma = {
+      frontDeskDevice: {
+        findUnique: vi.fn()
+          .mockResolvedValueOnce({ id: "desk-1", revokedAt: null })
+          .mockResolvedValueOnce({ revokedAt: null }),
+        update: vi.fn().mockResolvedValue({ id: "desk-1" }),
+      },
+    };
+    const error = await new AttendanceService(prisma as never)
+      .revokeDeskDevice(actor, "desk-1")
+      .then(() => null, (caught: unknown) => caught);
+    expect(error).toBeInstanceOf(HttpException);
+    expect((error as HttpException).message).toBe("Revoke did not save revoked_at.");
+  });
+
+  it("returns the database error from a failed revoke", async () => {
+    const prisma = {
+      frontDeskDevice: {
+        findUnique: vi.fn().mockResolvedValue({ id: "desk-1", revokedAt: null }),
+        update: vi.fn().mockRejectedValue(Object.assign(new Error("Invalid `prisma.frontDeskDevice.update()` invocation"), {
+          code: "P1001",
+          cause: new Error("timeout exceeded when trying to connect"),
+        })),
+      },
+    };
+    const error = await new AttendanceService(prisma as never)
+      .revokeDeskDevice(actor, "desk-1")
+      .then(() => null, (caught: unknown) => caught);
+    expect(error).toBeInstanceOf(HttpException);
+    expect((error as HttpException).getStatus()).toBe(503);
+    expect((error as HttpException).message).toBe("timeout exceeded when trying to connect");
+  });
+
+  it("checks the member QR only after the front-desk device is authorized", async () => {
+    const previous = process.env.ATTENDANCE_QR_SECRET;
+    process.env.ATTENDANCE_QR_SECRET = "test-secret";
+    try {
+      const { token } = signAttendanceToken("member-1", "test-secret");
+      const prisma = {
+        frontDeskDevice: { findUnique: vi.fn().mockResolvedValue({ id: "desk-1", revokedAt: null }), update: vi.fn() },
+        profile: { findUnique: vi.fn().mockResolvedValue(null) },
+      };
+      await expect(new AttendanceService(prisma as never).deskScan(token, "desk-token-that-is-long-enough")).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.frontDeskDevice.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "desk-1" } }));
+      expect(prisma.profile.findUnique).toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.ATTENDANCE_QR_SECRET;
+      else process.env.ATTENDANCE_QR_SECRET = previous;
+    }
+  });
+
+  it("stores the front-desk device on a kiosk check-in and leaves a staff scan without one", async () => {
+    const previous = process.env.ATTENDANCE_QR_SECRET;
+    process.env.ATTENDANCE_QR_SECRET = "test-secret";
+    try {
+      const { token } = signAttendanceToken("member-1", "test-secret");
+      const prisma = {
+        frontDeskDevice: { findUnique: vi.fn().mockResolvedValue({ id: "desk-1", revokedAt: null }), update: vi.fn() },
+        profile: { findUnique: vi.fn().mockResolvedValue({ id: "member-1", fullName: "Ana", email: "ana@gym.test", role: "member" }) },
+        membership: { findFirst: vi.fn().mockResolvedValue(null) },
+        attendance: {
+          findUnique: vi.fn().mockResolvedValue(null),
+          create: vi.fn().mockResolvedValue({ membershipStatus: "No membership", checkedInAt: new Date("2026-12-02T01:00:00.000Z") }),
+        },
+      };
+      const service = new AttendanceService(prisma as never);
+      await expect(service.deskScan(token, "desk-token-that-is-long-enough")).resolves.toMatchObject({ code: "checked_in" });
+      expect(prisma.attendance.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ memberId: "member-1", method: "qr", scannedById: null, kioskDeviceId: "desk-1" }),
+      }));
+
+      prisma.attendance.create.mockClear();
+      await service.record("admin-1", "member-1", "manual", new Date("2026-12-03T01:00:00.000Z"));
+      expect(prisma.attendance.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ scannedById: "admin-1", kioskDeviceId: null }),
+      }));
+    } finally {
+      if (previous === undefined) delete process.env.ATTENDANCE_QR_SECRET;
+      else process.env.ATTENDANCE_QR_SECRET = previous;
+    }
   });
 });
 
@@ -40,7 +194,7 @@ describe("attendance days", () => {
 describe("attendance records", () => {
   it("refuses a trainer", async () => {
     const service = new AttendanceService({} as never);
-    await expect(service.record({ ...actor, role: "trainer" }, "member-1", "qr")).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.manual({ ...actor, role: "trainer" }, "member-1")).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it("does not create a second check-in the same Manila day", async () => {
@@ -55,7 +209,7 @@ describe("attendance records", () => {
       },
     };
     const service = new AttendanceService(prisma as never);
-    const result = await service.record(actor, "member-1", "qr", new Date("2026-11-18T02:00:00.000Z"));
+    const result = await service.record(actor.id, "member-1", "qr", new Date("2026-11-18T02:00:00.000Z"));
     expect(result.code).toBe("already_checked_in");
     expect(result.message).toBe("Already checked in today at 09:00");
     expect(prisma.attendance.create).not.toHaveBeenCalled();

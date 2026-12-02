@@ -1,11 +1,12 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { createHash, randomBytes } from "crypto";
+import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException } from "@nestjs/common";
 import { AttendanceMethod, Prisma } from "@prisma/client";
 import { AuthUser } from "../auth/auth.types";
 import { PrismaService } from "../prisma";
 import { manilaDay, manilaLong, manilaStamp, manilaStart, reportWindow, type ReportPreset } from "../reports/range";
 import { safeText, toCsv } from "../reports/format";
 import { attendanceWorkbook } from "../reports/excel";
-import { allowAttendanceToken, readAttendanceToken, signAttendanceToken } from "./token";
+import { allowAttendanceToken, consumeAttendanceToken, readAttendanceToken, signAttendanceToken } from "./token";
 
 const PAGE_MAX = 100;
 
@@ -24,6 +25,38 @@ function staff(actor: AuthUser) {
   if (actor.role !== "admin" && actor.role !== "super_admin") {
     throw new ForbiddenException("You cannot access this workspace");
   }
+}
+
+function deskHash(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+const REVOKED_DEVICE = "This device is no longer authorized. Please contact the administrator.";
+
+function databaseErrorText(error: unknown) {
+  const messages: string[] = [];
+  let code: string | null = null;
+  let current: unknown = error;
+  const seen = new Set<unknown>();
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const record = current as { code?: unknown; message?: unknown; cause?: unknown };
+    if (!code && typeof record.code === "string" && record.code) code = record.code;
+    if (typeof record.message === "string" && record.message.trim()) {
+      messages.push(record.message.replace(/postgres(?:ql)?:\/\/\S+/gi, "postgresql://redacted").trim());
+    }
+    current = record.cause;
+  }
+  const message = [...messages].reverse().find((item) => !item.startsWith("Invalid `prisma")) || messages[0] || "The attendance database request failed.";
+  return { code, message };
+}
+
+function throwDatabaseError(error: unknown, action: string): never {
+  const detail = databaseErrorText(error);
+  console.error(`[attendance] ${action} failed`, detail.code, detail.message);
+  const connection = detail.code === "P1001" || detail.code === "P1002" || detail.code === "P1017"
+    || /timeout exceeded when trying to connect|ECONN|ETIMEDOUT|EACCES|ENOTFOUND|bridge refused|bridge is not connected/i.test(detail.message);
+  throw new HttpException(detail.message, connection ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.INTERNAL_SERVER_ERROR);
 }
 
 function secret() {
@@ -65,23 +98,94 @@ export class AttendanceService {
 
   async scan(actor: AuthUser, token: string) {
     staff(actor);
-    const read = readAttendanceToken(token, secret());
-    if (!read.ok) {
-      throw new BadRequestException({
-        code: read.code,
-        message: read.code === "expired" ? "QR expired, ask the member to refresh" : "Invalid QR",
-      });
+    return this.scanToken(token, actor.id);
+  }
+
+  async deskScan(token: string, deskToken: string) {
+    const deviceId = await this.assertDesk(deskToken);
+    return this.scanToken(token, null, true, deviceId);
+  }
+
+  async createDeskDevice(actor: AuthUser, label?: string) {
+    staff(actor);
+    const token = randomBytes(32).toString("base64url");
+    const row = await this.prisma.frontDeskDevice.create({
+      data: {
+        tokenHash: deskHash(token),
+        label: (label || "Front desk").trim().slice(0, 80) || "Front desk",
+        createdById: actor.id,
+      },
+    });
+    return { id: row.id, label: row.label, token };
+  }
+
+  async listDeskDevices(actor: AuthUser) {
+    staff(actor);
+    const rows = await this.prisma.frontDeskDevice.findMany({ orderBy: { createdAt: "desc" }, take: 20 });
+    return rows.map((row) => ({
+      id: row.id,
+      label: row.label,
+      createdAt: row.createdAt.toISOString(),
+      lastUsedAt: row.lastUsedAt?.toISOString() || null,
+      revokedAt: row.revokedAt?.toISOString() || null,
+    }));
+  }
+
+  async revokeDeskDevice(actor: AuthUser, id: string) {
+    staff(actor);
+    try {
+      const row = await this.prisma.frontDeskDevice.findUnique({ where: { id } });
+      if (!row) throw new NotFoundException("That front-desk device was not found.");
+      if (!row.revokedAt) {
+        await this.prisma.frontDeskDevice.update({ where: { id }, data: { revokedAt: new Date() } });
+      }
+      const saved = await this.prisma.frontDeskDevice.findUnique({ where: { id }, select: { revokedAt: true } });
+      if (!saved?.revokedAt) throw new Error("Revoke did not save revoked_at.");
+      return { id, revoked: true, revokedAt: saved.revokedAt.toISOString() };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throwDatabaseError(error, "revoke");
     }
-    return this.record(actor, read.memberId, "qr");
+  }
+
+  private async assertDesk(deskToken: string) {
+    const token = deskToken.trim();
+    if (token.length < 20) throw new ForbiddenException("This device is not authorized for check-in.");
+    let row: { id: string; revokedAt: Date | null } | null;
+    try {
+      row = await this.prisma.frontDeskDevice.findUnique({ where: { tokenHash: deskHash(token) } });
+    } catch (error) {
+      throwDatabaseError(error, "desk-check");
+    }
+    if (!row) throw new ForbiddenException("This device is not authorized for check-in.");
+    if (row.revokedAt) throw new ForbiddenException(REVOKED_DEVICE);
+    try {
+      await this.prisma.frontDeskDevice.update({ where: { id: row.id }, data: { lastUsedAt: new Date() } });
+    } catch (error) {
+      throwDatabaseError(error, "desk-use");
+    }
+    return row.id;
   }
 
   async manual(actor: AuthUser, memberId: string) {
     staff(actor);
-    return this.record(actor, memberId, "manual");
+    return this.record(actor.id, memberId, "manual");
   }
 
-  async record(actor: AuthUser, memberId: string, method: AttendanceMethod, now = new Date()) {
-    staff(actor);
+  private async scanToken(token: string, scannerId: string | null, singleUse = false, kioskDeviceId: string | null = null) {
+    const read = singleUse ? consumeAttendanceToken(token, secret()) : readAttendanceToken(token, secret());
+    if (!read.ok) {
+      const message = read.code === "expired"
+        ? "QR expired, ask the member to refresh"
+        : read.code === "reused"
+          ? "This QR was already used. Ask the member to refresh."
+          : "Invalid QR";
+      throw new BadRequestException({ code: read.code, message });
+    }
+    return this.record(scannerId, read.memberId, "qr", new Date(), kioskDeviceId);
+  }
+
+  async record(scannerId: string | null, memberId: string, method: AttendanceMethod, now = new Date(), kioskDeviceId: string | null = null) {
     const member = await this.prisma.profile.findUnique({
       where: { id: memberId },
       select: { id: true, fullName: true, email: true, role: true },
@@ -104,7 +208,8 @@ export class AttendanceService {
           memberId,
           localDate: day.value,
           method,
-          scannedById: actor.id,
+          scannedById: scannerId,
+          kioskDeviceId,
           membershipId: snap.membershipId,
           membershipStatus: snap.membershipStatus,
           checkedInAt: now,

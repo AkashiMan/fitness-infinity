@@ -15,7 +15,9 @@ import { AdminController } from "./admin.controller";
 import { MemberController } from "./member.controller";
 import { TrainerController } from "./trainer.controller";
 import { AdminSiteController, PublicSiteController } from "./site.controller";
-import { AdminAttendanceController, MemberAttendanceController } from "./attendance/attendance.controller";
+import { AdminAttendanceController, MemberAttendanceController, PublicCheckInController } from "./attendance/attendance.controller";
+import { MessagesController } from "./messages/messages.controller";
+import { MessagesService } from "./messages/messages.service";
 import { AttendanceService } from "./attendance/attendance.service";
 import { ReportsController } from "./reports/reports.controller";
 import { ExportsController } from "./reports/exports.controller";
@@ -40,6 +42,8 @@ import { MayaService } from "./maya/maya.service";
     ExportsController,
     MemberAttendanceController,
     AdminAttendanceController,
+    PublicCheckInController,
+    MessagesController,
     AdminCertificateController,
     MemberController,
     TrainerController,
@@ -59,6 +63,7 @@ import { MayaService } from "./maya/maya.service";
     ReportsService,
     ExportsService,
     AttendanceService,
+    MessagesService,
     CertificateService,
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },

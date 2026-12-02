@@ -53,6 +53,7 @@ export const siteNav = [
   { to: "/facilities", label: "Facilities", end: false },
   { to: "/membership", label: "Membership", end: false },
   { to: "/contact", label: "Contact", end: false },
+  { to: "/check-in", label: "Check-in", end: false },
 ] as const;
 
 export const blankSite: PublicSite = {

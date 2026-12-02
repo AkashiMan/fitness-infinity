@@ -137,6 +137,9 @@ model Profile {
   certificatesReviewed TrainerCertificate[] @relation("CertificateReviewer")
   attendances          Attendance[] @relation("AttendanceMember")
   attendancesScanned   Attendance[] @relation("AttendanceScanner")
+  messagesSent         Message[] @relation("MessageSender")
+  messagesReceived     Message[] @relation("MessageRecipient")
+  frontDeskDevices     FrontDeskDevice[] @relation("FrontDeskAuthor")
   attendanceDeletions  AttendanceDeletion[]
   statusChanges        UserStatusChange[] @relation("StatusChangeSubject")
   statusChangesMade    UserStatusChange[] @relation("StatusChangeActor")
@@ -555,8 +558,10 @@ model Attendance {
   checkedInAt        DateTime         @default(now()) @map("checked_in_at")
   localDate          DateTime         @map("local_date") @db.Date
   method             AttendanceMethod
-  scannedById        String           @map("scanned_by_id") @db.Uuid
-  scannedBy          Profile          @relation("AttendanceScanner", fields: [scannedById], references: [id], onDelete: Restrict)
+  scannedById        String?          @map("scanned_by_id") @db.Uuid
+  scannedBy          Profile?         @relation("AttendanceScanner", fields: [scannedById], references: [id], onDelete: Restrict)
+  kioskDeviceId      String?          @map("kiosk_device_id") @db.Uuid
+  kioskDevice        FrontDeskDevice? @relation(fields: [kioskDeviceId], references: [id], onDelete: SetNull)
   membershipId       String?          @map("membership_id") @db.Uuid
   membership         Membership?      @relation(fields: [membershipId], references: [id], onDelete: SetNull)
   membershipStatus   String           @map("membership_status")
@@ -564,7 +569,37 @@ model Attendance {
 
   @@unique([memberId, localDate])
   @@index([localDate])
+  @@index([kioskDeviceId])
   @@map("attendance")
+}
+
+model FrontDeskDevice {
+  id          String    @id @default(uuid()) @db.Uuid
+  tokenHash   String    @unique @map("token_hash")
+  label       String    @default("Front desk")
+  createdById String?   @map("created_by_id") @db.Uuid
+  createdBy   Profile?  @relation("FrontDeskAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  lastUsedAt  DateTime? @map("last_used_at")
+  revokedAt   DateTime? @map("revoked_at")
+  checkIns    Attendance[]
+
+  @@map("front_desk_devices")
+}
+
+model Message {
+  id          String    @id @default(uuid()) @db.Uuid
+  senderId    String    @map("sender_id") @db.Uuid
+  sender      Profile   @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipientId String    @map("recipient_id") @db.Uuid
+  recipient   Profile   @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  body        String
+  createdAt   DateTime  @default(now()) @map("created_at")
+  readAt      DateTime? @map("read_at")
+
+  @@index([senderId, recipientId, createdAt])
+  @@index([recipientId, readAt])
+  @@map("messages")
 }
 
 model AttendanceDeletion {

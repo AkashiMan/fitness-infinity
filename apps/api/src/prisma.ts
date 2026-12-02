@@ -151,14 +151,16 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
     const connectionString = databaseUrl();
     const bridgeUrl = process.env.PG_BRIDGE_URL?.trim();
     const bridgeSecret = process.env.BRIDGE_SECRET?.trim();
+    const bridge = Boolean(bridgeUrl && bridgeSecret);
     super({
       adapter: new PrismaPg({
         connectionString,
-        max: 1,
-        idleTimeoutMillis: bridgeUrl ? 1000 : undefined,
-        connectionTimeoutMillis: 20000,
+        max: bridge ? 4 : 1,
+        idleTimeoutMillis: bridge ? 20_000 : undefined,
+        connectionTimeoutMillis: bridge ? 10_000 : 20_000,
+        query_timeout: bridge ? 15_000 : undefined,
         ssl: /supabase\.(com|co)\b/i.test(connectionString) ? { rejectUnauthorized: false } : undefined,
-        stream: bridgeUrl && bridgeSecret ? pgBridgeStream(bridgeUrl, bridgeSecret) : undefined,
+        stream: bridge ? pgBridgeStream(bridgeUrl!, bridgeSecret!) : undefined,
       }),
     });
   }

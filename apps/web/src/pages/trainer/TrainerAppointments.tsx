@@ -44,7 +44,7 @@ export function TrainerAppointments() {
 
   return (
     <div className="page-shell">
-      <PageHeader kicker="Sessions" title="Appointments" description="Member bookings appear here. Open one to accept the session, or reject it with a reason." />
+      <PageHeader kicker="Schedule" title="View Sessions" description="Member bookings appear here. Open one to accept the session, or reject it with a reason." />
       {err && !selected ? <div className="flash">{err}</div> : null}
       <SectionCard title="Sessions">
         {!loaded ? (
