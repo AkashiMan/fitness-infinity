@@ -5,6 +5,14 @@ export const TZ = "Asia/Manila";
 export const fmt = (iso: string | Date, pattern = "MMM d, yyyy h:mm a") =>
   formatInTimeZone(new Date(iso), TZ, pattern);
 
+const WAITING_SESSION = new Set(["awaiting_payment", "verifying", "paid"]);
+
+export function sessionStatusLabel(status: string, startsAt: string | Date, now = new Date()) {
+  if (WAITING_SESSION.has(status)) return "Waiting for approval";
+  if (status === "approved") return new Date(startsAt).getTime() > now.getTime() ? "Upcoming" : "Confirmed";
+  return status;
+}
+
 export const ymd = (d: Date) => formatInTimeZone(d, TZ, "yyyy-MM-dd");
 
 export function clockLabel(value: string) {

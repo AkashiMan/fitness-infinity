@@ -448,6 +448,9 @@ export class BookingService {
     await this.expireStaleHolds();
     const appt = await this.prisma.appointment.findUnique({ where: { id: appointmentId } });
     if (!appt || appt.memberId !== memberId) throw new ForbiddenException();
+    if (OPEN_REQUEST.includes(appt.status)) {
+      throw new BadRequestException("This session is waiting for trainer approval");
+    }
     if (["completed", "cancelled", "expired", "no_show"].includes(appt.status) || appt.endsAt <= new Date()) {
       throw new BadRequestException("This session cannot be moved");
     }
@@ -573,7 +576,7 @@ export class BookingService {
     });
   }
 
-  async complete(trainerProfileId: string, appointmentId: string) {
+  async complete(trainerProfileId: string, appointmentId: string, now = new Date()) {
     const trainer = await this.prisma.trainer.findUnique({
       where: { profileId: trainerProfileId },
     });
@@ -581,9 +584,10 @@ export class BookingService {
     const appt = await this.prisma.appointment.findUnique({ where: { id: appointmentId } });
     if (!appt || appt.trainerId !== trainer.id) throw new ForbiddenException();
     if (appt.status !== "approved") throw new BadRequestException("Only approved sessions can be completed");
+    if (appt.endsAt > now) throw new BadRequestException("A session can be completed only after it has ended");
     return this.prisma.appointment.update({
       where: { id: appointmentId },
-      data: { status: "completed", completedAt: new Date() },
+      data: { status: "completed", completedAt: now },
       include: { payment: true, member: true },
     });
   }
@@ -691,6 +695,9 @@ export class BookingService {
       include: { payment: { include: { refund: true } } },
     });
     if (!appt || appt.memberId !== memberId) throw new ForbiddenException();
+    if (OPEN_REQUEST.includes(appt.status)) {
+      throw new BadRequestException("This session is waiting for trainer approval");
+    }
     return this.applyCancel(appt, { by: "member", reason, emergency: Boolean(input.emergency) }, now);
   }
 

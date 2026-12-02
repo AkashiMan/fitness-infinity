@@ -11,9 +11,9 @@ export function greeting() {
 
 export function statusTone(status: string) {
   const value = status.toLowerCase();
-  if (["verified", "approved", "completed", "active", "sent", "paid"].includes(value)) return "ok";
+  if (["verified", "approved", "completed", "active", "sent", "paid", "confirmed"].includes(value)) return "ok";
   if (["rejected", "expired", "cancelled", "no_show", "denied", "inactive"].includes(value)) return "bad";
-  if (["verifying", "awaiting_payment", "queued", "pending"].includes(value)) return "warn";
+  if (["verifying", "awaiting_payment", "queued", "pending", "waiting for approval"].includes(value)) return "warn";
   if (value === "inactive") return "idle";
   return "progress";
 }

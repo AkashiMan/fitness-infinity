@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { api, ApiError, php, readCache } from "../../lib/api";
-import { fmt } from "../../lib/time";
+import { fmt, sessionStatusLabel } from "../../lib/time";
 import { EmptyState, PageHeader, SectionCard, SkeletonTable, StatusChip, useConfirm } from "../../components/ui";
 import { roleName } from "../../lib/roles";
 import type { Me } from "../../App";
@@ -413,7 +413,7 @@ function PersonDetails({
                 <div className="detail-card" key={visit.id}>
                   <div className="spread">
                     <strong>{visit.trainer?.profile?.fullName?.trim() || "Trainer"}</strong>
-                    <StatusChip status={visit.status} />
+                    <StatusChip status={sessionStatusLabel(visit.status, visit.startsAt)} />
                   </div>
                   <p className="note">{fmt(visit.startsAt)}</p>
                 </div>
@@ -470,7 +470,7 @@ function TrainerDetails({
             {(trainer.appointments || []).map((visit) => (
               <div className="detail-card" key={visit.id}>
                 <strong>{visit.member?.fullName?.trim() || "Member"}</strong>
-                <p className="note">{fmt(visit.startsAt)} · {visit.status.replaceAll("_", " ")}</p>
+                <p className="note">{fmt(visit.startsAt)} · {sessionStatusLabel(visit.status, visit.startsAt)}</p>
               </div>
             ))}
             <p className="note">The role can change after these sessions are done.</p>
