@@ -1,8 +1,9 @@
 import { BadRequestException, Body, Controller, Get, Patch, Post, UnauthorizedException, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
-import { IsBoolean, IsIn, IsOptional, IsString, Matches, MinLength } from "class-validator";
+import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, Matches, MinLength } from "class-validator";
 import { memoryStorage } from "multer";
-import { createClient } from "@supabase/supabase-js";
+import { changeLoginEmail, changePassword } from "./auth/accounts";
+import { confirmPassword } from "./auth/confirm-password";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
 import { PrismaService } from "./prisma";
@@ -20,6 +21,11 @@ class ProfileDto {
   @IsOptional() @Matches(/^\d{2}:\d{2}$/) shiftEnd?: string;
   @IsOptional() @IsString() bio?: string;
   @IsOptional() @IsBoolean() darkMode?: boolean;
+}
+
+class EmailDto {
+  @IsEmail() email!: string;
+  @IsString() currentPassword!: string;
 }
 
 class PasswordDto {
@@ -114,17 +120,12 @@ export class MeController {
 
   @Patch("me/password")
   async password(@CurrentUser() user: AuthUser, @Body() body: PasswordDto) {
-    const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-    const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-    if (!url || !publishableKey) throw new UnauthorizedException("Auth is not configured");
-    const client = createClient(url, publishableKey);
-    const { error: signInError } = await client.auth.signInWithPassword({
-      email: user.email,
-      password: body.currentPassword,
-    });
-    if (signInError) throw new UnauthorizedException("Current password is incorrect");
-    const { error } = await client.auth.updateUser({ password: body.newPassword });
-    if (error) throw new UnauthorizedException(error.message);
-    return { ok: true };
+    return changePassword(this.prisma, user.id, body.currentPassword, body.newPassword);
+  }
+
+  @Patch("me/email")
+  async changeEmail(@CurrentUser() user: AuthUser, @Body() body: EmailDto) {
+    await confirmPassword(this.prisma, user.email, body.currentPassword);
+    return changeLoginEmail(this.prisma, user.id, body.email);
   }
 }

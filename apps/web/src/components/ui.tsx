@@ -12,7 +12,7 @@ export function greeting() {
 export function statusTone(status: string) {
   const value = status.toLowerCase();
   if (["verified", "approved", "completed", "active", "sent", "paid"].includes(value)) return "ok";
-  if (["rejected", "expired", "cancelled", "no_show", "denied"].includes(value)) return "bad";
+  if (["rejected", "expired", "cancelled", "no_show", "denied", "inactive"].includes(value)) return "bad";
   if (["verifying", "awaiting_payment", "queued", "pending"].includes(value)) return "warn";
   if (value === "inactive") return "idle";
   return "progress";
@@ -181,13 +181,15 @@ export function SectionCard({
   title,
   action,
   children,
+  className,
 }: {
   title: string;
   action?: ReactNode;
   children: ReactNode;
+  className?: string;
 }) {
   return (
-    <section className="section-card">
+    <section className={className ? `section-card ${className}` : "section-card"}>
       <div className="section-head">
         <h2>{title}</h2>
         {action}

@@ -9,6 +9,7 @@ import { trainerSharePhp } from "./booking/cancellation";
 import { BookingService, membershipStanding } from "./booking/booking.service";
 import { blockedSlots, PrismaService, weeklyHours as weeklyHourRows } from "./prisma";
 import { StorageService } from "./storage";
+import { duplicateMarks } from "./payments/proof";
 
 class WeeklyDayDto {
   @Type(() => Number)
@@ -316,12 +317,19 @@ export class TrainerController {
       include: { member: true, payment: { include: { refund: true } }, cancellationRequest: true },
       orderBy: { startsAt: "desc" },
     });
-    return rows.map((row) => ({
+    return Promise.all(rows.map(async (row) => ({
       ...row,
       trainerSharePhp: trainerSharePhp(row),
       proofUrl: this.storage.getPublicUrl((row.payment as unknown as { proofStoragePath?: string | null } | null)?.proofStoragePath || null),
       memberAvatarUrl: this.storage.profilePublicUrl(row.member.avatarPath),
-    }));
+      ...(row.payment
+        ? await duplicateMarks(this.prisma, {
+            reference: row.payment.reference,
+            proofSha256: row.payment.proofSha256,
+            paymentId: row.payment.id,
+          })
+        : { duplicateReference: false, duplicateProof: false }),
+    })));
   }
 
   @Post("appointments/:id/review")

@@ -1,4 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { assertPlanPurchase } from "../format/plan-lock";
+import { assertFreshReference } from "../payments/proof";
 import { randomUUID } from "crypto";
 import { Prisma } from "@prisma/client";
 import { HOLD_MS, BookingService } from "../booking/booking.service";
@@ -60,16 +62,17 @@ export class MayaService {
 
   async startMembership(memberId: string, planId: string, originHeader?: string) {
     keys();
-    const [plan, profile, waiting] = await Promise.all([
+    const [plan, profile, existing] = await Promise.all([
       this.prisma.membershipPlan.findFirst({ where: { id: planId, isActive: true } }),
       this.prisma.profile.findUnique({ where: { id: memberId } }),
-      this.prisma.membership.findFirst({ where: { memberId, status: "pending" } }),
+      this.prisma.membership.findMany({
+        where: { memberId, status: { in: ["active", "pending"] } },
+        select: { status: true, startsAt: true, endsAt: true },
+      }),
     ]);
     if (!plan) throw new BadRequestException("That package is not available");
     if (!profile) throw new BadRequestException("Member not found");
-    if (waiting && (waiting.proofStoragePath || waiting.planId !== plan.id)) {
-      throw new BadRequestException("You already have a membership payment waiting for review");
-    }
+    assertPlanPurchase(existing);
     const reference = randomUUID().replace(/-/g, "");
     const checkout = await this.createCheckout({
       amount: plan.pricePhp,
@@ -79,12 +82,14 @@ export class MayaService {
       returnUrl: `${this.returnOrigin(originHeader)}/member/pay/maya/${reference}`,
     });
     await this.prisma.$transaction(async (tx) => {
-      const pending = await tx.membership.findFirst({ where: { memberId, status: "pending" } });
-      if (pending && (pending.proofStoragePath || pending.planId !== plan.id)) {
-        throw new BadRequestException("You already have a membership payment waiting for review");
-      }
+      const again = await tx.membership.findMany({
+        where: { memberId, status: { in: ["active", "pending"] } },
+        select: { status: true, startsAt: true, endsAt: true },
+      });
+      assertPlanPurchase(again);
+      await assertFreshReference(tx, { reference });
       const now = new Date();
-      const membership = pending || await tx.membership.create({
+      const membership = await tx.membership.create({
         data: {
           memberId,
           planId: plan.id,
@@ -94,9 +99,6 @@ export class MayaService {
           reference,
         },
       });
-      if (pending) {
-        await tx.membership.update({ where: { id: pending.id }, data: { reference } });
-      }
       await tx.mayaCheckout.create({
         data: {
           purpose: "membership",

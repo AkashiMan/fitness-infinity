@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { Me } from "../../App";
 import { api, readCache } from "../../lib/api";
-import { fmt } from "../../lib/time";
+import { clockRange, fmt } from "../../lib/time";
 import { EmptyState, PageHeader, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, greeting } from "../../components/ui";
 
 export function TrainerHome() {
@@ -28,16 +28,16 @@ export function TrainerHome() {
 
   return (
     <div className="page-shell">
-      <PageHeader kicker={greeting()} title={name} description={today} actions={<Link className="btn" to="/trainer/appointments">Open sessions</Link>} />
+      <PageHeader kicker={greeting()} title={name} description={today} actions={<Link className="btn" to="/trainer/appointments">View Sessions</Link>} />
       {!d ? <SkeletonStats count={3} /> : (
       <div className="stat-grid">
         <StatTile label="Upcoming sessions" value={d ? d.upcoming : "—"} hint="You already approved" to="/trainer/appointments" />
         <StatTile label="Payments to review" value={d ? d.pendingApproval : "—"} hint="Session proofs from members" to="/trainer/appointments" />
-        <StatTile label="Shift" value={shift} hint="Members book inside your windows" to="/trainer/availability" />
+        <StatTile label="Booking Hours" value={shift} hint="Members book inside your windows" to="/trainer/availability" />
       </div>
       )}
       <div className="section-grid two">
-        <SectionCard title="Today's sessions" action={<Link className="section-link" to="/trainer/appointments">View all</Link>}>
+        <SectionCard title="Today's Schedule" action={<Link className="section-link" to="/trainer/appointments">View Sessions</Link>}>
           {!d && rows.length === 0 ? <SkeletonList rows={3} /> : todaySessions.length === 0 ? (
             <EmptyState title="No sessions today" description="Approved and pending sessions for today will show up here." />
           ) : (
@@ -56,7 +56,7 @@ export function TrainerHome() {
             </div>
           )}
         </SectionCard>
-        <SectionCard title="Sessions needing action">
+        <SectionCard title="Payment Approvals">
           {!d && rows.length === 0 ? <SkeletonList rows={2} /> : waiting.length === 0 ? (
             <EmptyState title="Nothing waiting" description="Session payments members submit will appear here." />
           ) : (
@@ -76,9 +76,9 @@ export function TrainerHome() {
           )}
         </SectionCard>
       </div>
-      <SectionCard title="Announcements">
+      <SectionCard title="Gym Notices">
         {!notesReady ? <SkeletonList rows={2} /> : notes.length === 0 ? (
-          <EmptyState title="No announcements" description="Notes from the gym will show up here." />
+          <EmptyState title="No gym notices" description="Notes from the gym will show up here." />
         ) : (
           <div className="list-stack">
             {notes.map((note) => (

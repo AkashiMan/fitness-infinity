@@ -25,6 +25,7 @@ import { PrismaService } from "./prisma";
 import { RoleChangeService } from "./roles/role-change.service";
 import { StorageService } from "./storage";
 import { clearSiteCache } from "./site.controller";
+import { duplicateMarks } from "./payments/proof";
 
 class PlanDto {
   @IsString() name!: string;
@@ -49,6 +50,10 @@ class SettingsDto {
 
 class PasswordBody {
   @IsString() @MinLength(1) password!: string;
+}
+
+class ActiveDto {
+  @IsBoolean() active!: boolean;
 }
 
 class RejectDto {
@@ -168,6 +173,52 @@ export class AdminController {
     });
   }
 
+  @Patch("members/:id/active")
+  async setActive(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: ActiveDto) {
+    if (user.id === id) throw new BadRequestException("You cannot change your own account.");
+    const profile = await this.prisma.profile.findUnique({
+      where: { id },
+      include: { trainer: { select: { id: true } } },
+    });
+    if (!profile) throw new NotFoundException("That account was not found");
+    if (profile.role === "super_admin") throw new BadRequestException("A super admin account cannot be deactivated.");
+    if (body.active === profile.isActive) return { ok: true, isActive: profile.isActive };
+    if (!body.active && profile.trainer) {
+      const upcoming = await this.prisma.appointment.findMany({
+        where: {
+          trainerId: profile.trainer.id,
+          startsAt: { gte: new Date() },
+          status: { in: ["awaiting_payment", "verifying", "paid", "approved", "completed", "no_show"] },
+        },
+        orderBy: { startsAt: "asc" },
+        select: { startsAt: true, member: { select: { fullName: true } } },
+      });
+      if (upcoming.length) {
+        const appointments = upcoming.map((row) => ({
+          memberName: row.member.fullName?.trim() || "Member",
+          startsAt: row.startsAt.toISOString(),
+        }));
+        const listed = appointments.map((row) => `${row.memberName} ${row.startsAt}`).join(", ");
+        throw new BadRequestException({
+          message: `This trainer has upcoming sessions: ${listed}.`,
+          appointments,
+        });
+      }
+    }
+    await this.prisma.$transaction([
+      this.prisma.profile.update({ where: { id }, data: { isActive: body.active } }),
+      this.prisma.userStatusChange.create({
+        data: {
+          userId: id,
+          oldActive: profile.isActive,
+          newActive: body.active,
+          changedById: user.id,
+        },
+      }),
+    ]);
+    return { ok: true, isActive: body.active };
+  }
+
   @Delete("members/:id")
   async removeMember(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     if (user.id === id) throw new BadRequestException("You cannot delete your own account");
@@ -210,7 +261,7 @@ export class AdminController {
   @Patch("users/:id/role")
   @Roles("super_admin")
   async setRole(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: RoleDto) {
-    await confirmPassword(user.email, body.password);
+    await confirmPassword(this.prisma, user.email, body.password);
     return this.roles.change(user, id, body.role);
   }
 
@@ -299,15 +350,20 @@ export class AdminController {
       include: { plan: true, member: true, refund: true },
       orderBy: { createdAt: "desc" },
     });
-    return rows.map((row) => ({
+    return Promise.all(rows.map(async (row) => ({
       ...row,
       proofUrl: this.storage.getPublicUrl(row.proofStoragePath),
-    }));
+      ...(await duplicateMarks(this.prisma, {
+        reference: row.reference,
+        proofSha256: row.proofSha256,
+        membershipId: row.id,
+      })),
+    })));
   }
 
   @Post("memberships/:id/verify")
   async verifyMembership(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: PasswordBody) {
-    await confirmPassword(user.email, body.password);
+    await confirmPassword(this.prisma, user.email, body.password);
     const row = await this.prisma.membership.findUnique({ where: { id }, include: { plan: true } });
     if (!row || row.status !== "pending") throw new BadRequestException("Only a pending membership payment can be verified");
     const startsAt = new Date();
@@ -325,7 +381,7 @@ export class AdminController {
 
   @Post("memberships/:id/reject")
   async rejectMembership(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: RejectDto) {
-    await confirmPassword(user.email, body.password);
+    await confirmPassword(this.prisma, user.email, body.password);
     const row = await this.prisma.membership.findUnique({ where: { id } });
     if (!row || row.status !== "pending") throw new BadRequestException("Only a pending membership payment can be rejected");
     return this.prisma.membership.update({
@@ -355,7 +411,7 @@ export class AdminController {
 
   @Post("memberships/:id/refund")
   async refundMembership(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: PasswordBody) {
-    await confirmPassword(user.email, body.password);
+    await confirmPassword(this.prisma, user.email, body.password);
     const request = await this.prisma.refundRequest.findFirst({
       where: { membershipId: id, status: "pending" },
       orderBy: { createdAt: "desc" },
@@ -365,8 +421,8 @@ export class AdminController {
   }
 
   @Get("payments")
-  payments(@Query("status") status?: string) {
-    return this.prisma.payment.findMany({
+  async payments(@Query("status") status?: string) {
+    const rows = await this.prisma.payment.findMany({
       where: status ? { status: status as never } : undefined,
       include: {
         member: true,
@@ -375,11 +431,19 @@ export class AdminController {
       },
       orderBy: { createdAt: "desc" },
     });
+    return Promise.all(rows.map(async (row) => ({
+      ...row,
+      ...(await duplicateMarks(this.prisma, {
+        reference: row.reference,
+        proofSha256: row.proofSha256,
+        paymentId: row.id,
+      })),
+    })));
   }
 
   @Post("payments/:id/verify")
   async verify(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: PasswordBody) {
-    await confirmPassword(user.email, body.password);
+    await confirmPassword(this.prisma, user.email, body.password);
     return this.booking.verifyPayment(user.id, id, true);
   }
 
@@ -389,19 +453,19 @@ export class AdminController {
     @Param("id") id: string,
     @Body() body: RejectDto,
   ) {
-    await confirmPassword(user.email, body.password);
+    await confirmPassword(this.prisma, user.email, body.password);
     return this.booking.verifyPayment(user.id, id, false, body.reason);
   }
 
   @Post("refunds/:id/sent")
   async refundSent(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: PasswordBody) {
-    await confirmPassword(user.email, body.password);
+    await confirmPassword(this.prisma, user.email, body.password);
     return this.booking.markRefundSent(user.id, id);
   }
 
   @Post("refund-requests/:id/approve")
   async approveRefundRequest(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: PasswordBody) {
-    await confirmPassword(user.email, body.password);
+    await confirmPassword(this.prisma, user.email, body.password);
     return this.applyRefund(user, id);
   }
 
@@ -438,7 +502,7 @@ export class AdminController {
 
   @Post("refund-requests/:id/deny")
   async denyRefundRequest(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: RejectDto) {
-    await confirmPassword(user.email, body.password);
+    await confirmPassword(this.prisma, user.email, body.password);
     const row = await this.prisma.refundRequest.findUnique({ where: { id } });
     if (!row || row.status !== "pending") throw new BadRequestException("Only a pending refund request can be denied");
     return this.prisma.refundRequest.update({
@@ -490,13 +554,13 @@ export class AdminController {
 
   @Post("cancellation-requests/:id/approve")
   async approveCancellation(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: PasswordBody) {
-    await confirmPassword(user.email, body.password);
+    await confirmPassword(this.prisma, user.email, body.password);
     return this.booking.approveCancellation(user.id, id);
   }
 
   @Post("cancellation-requests/:id/deny")
   async denyCancellation(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: DenyCancellationDto) {
-    await confirmPassword(user.email, body.password);
+    await confirmPassword(this.prisma, user.email, body.password);
     return this.booking.denyCancellation(user.id, id, body.denyNote);
   }
 

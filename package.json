@@ -15,18 +15,21 @@
     "db:generate": "prisma generate && node scripts/patch-prisma-client.js",
     "db:status": "prisma migrate status",
     "db:push": "prisma db push",
-    "test": "npm run test -w @fitness-infinity/api"
+    "test": "npm run test -w @fitness-infinity/api",
+    "start": "node scripts/mysql-start.js",
+    "preview:migration-check": "node scripts/preview-migration-check.js"
   },
   "prisma": {
     "schema": "prisma/schema.prisma"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2",
-    "prisma": "^6.16.2",
-    "typescript": "^5.9.2"
+    "concurrently": "^9.1.2"
   },
   "dependencies": {
-    "@prisma/client": "^6.16.2"
+    "@prisma/client": "^6.16.2",
+    "exceljs": "^4.4.0",
+    "prisma": "^6.19.3",
+    "typescript": "^5.9.2"
   },
   "overrides": {
     "multer": "2.5.0",
@@ -34,6 +37,12 @@
       "multer": "2.5.0"
     },
     "deepmerge-ts": "8.0.2",
-    "picomatch": "file:vendor/picomatch"
+    "picomatch": "file:vendor/picomatch",
+    "@prisma/config": {
+      "effect": "3.22.5"
+    },
+    "exceljs": {
+      "uuid": "11.1.1"
+    }
   }
 }

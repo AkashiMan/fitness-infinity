@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, php, readCache } from "../../lib/api";
+import { ApiError, api, php, readCache } from "../../lib/api";
 import { endsInsideFreeHours, openStretches } from "../../lib/sessionRange";
 import { fmt, manilaMonthBounds, manilaMonthGrid, shiftMonth } from "../../lib/time";
 import { PageHeader, QrImage, SectionCard, SkeletonText, useConfirm } from "../../components/ui";
@@ -26,6 +26,7 @@ export function MemberCalendar({
   const [trainerId, setTrainerId] = useState("");
   const [purpose, setPurpose] = useState("Training session");
   const [proof, setProof] = useState<File | null>(null);
+  const [reference, setReference] = useState("");
   const [err, setErr] = useState("");
   const [waiting, setWaiting] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -112,8 +113,8 @@ export function MemberCalendar({
       setErr("This trainer has not uploaded a payment QR.");
       return;
     }
-    if (!proof) {
-      setErr("Payment proof is required");
+    if (!proof || !reference.trim()) {
+      setErr("Payment proof and a transaction reference number are required");
       return;
     }
     const when = `${fmt(time, "MMM d, h:mm a")} – ${fmt(end, "h:mm a")}`;
@@ -135,6 +136,7 @@ export function MemberCalendar({
           });
           bookedId = booked.id;
           const body = new FormData();
+          body.append("reference", reference.trim());
           body.append("file", file);
           await api(`/member/appointments/${booked.id}/reference`, { method: "POST", body });
           setWaiting(`${when} with ${trainer.name} is waiting for that trainer to approve the payment.`);
@@ -144,11 +146,18 @@ export function MemberCalendar({
           setTime("");
           setEnd("");
           setProof(null);
+          setReference("");
           setPurpose("Training session");
           const rows = await api<Opening[]>(`/member/openings?from=${month.from.toISOString()}&to=${month.to.toISOString()}`);
           setOpenings(rows);
           onBooked?.(booked.id);
         } catch (e) {
+          if (e instanceof ApiError && e.status === 409) {
+            const rows = await api<Opening[]>(`/member/openings?from=${month.from.toISOString()}&to=${month.to.toISOString()}`).catch(() => []);
+            setOpenings(rows);
+            setTime("");
+            setEnd("");
+          }
           const message = e instanceof Error ? e.message : "Payment failed";
           const held = bookedId ? " The session is held. Finish the proof on Bookings." : "";
           setErr(`${message}${held}`);
@@ -158,24 +167,13 @@ export function MemberCalendar({
     });
   }
 
-  const monthActions = gate === "active" ? (
-    <>
-      <button className="btn secondary" onClick={() => shift(shiftMonth(cursor, -1))}>Prev</button>
-      <button className="btn secondary" onClick={() => shift(new Date())}>Today</button>
-      <button className="btn secondary" onClick={() => shift(shiftMonth(cursor, 1))}>Next</button>
-    </>
-  ) : null;
-
   return (
     <div className="page-shell">
-      {embedded ? (
-        monthActions ? <div className="row page-actions">{monthActions}</div> : null
-      ) : (
+      {embedded ? null : (
         <PageHeader
           kicker="Schedule"
           title="Calendar"
           description={overview ? `Times are Asia/Manila. Choose a trainer, then a date, then a start and end inside their hours. Pay with that trainer's QR and wait for their approval. Book at least 2 days ahead. Session fee ${php(overview.sessionFeePhp)} per hour.` : "Times are Asia/Manila. Choose a trainer, then a date, then the hours."}
-          actions={monthActions}
         />
       )}
       {err ? <div className="flash">{err}</div> : null}
@@ -213,7 +211,16 @@ export function MemberCalendar({
             )}
           </SectionCard>
           {trainer ? (
-            <SectionCard title={`2. Pick ${trainer.name}'s date`}>
+            <SectionCard
+              title={`2. Pick ${trainer.name}'s date`}
+              action={
+                <div className="row month-nav">
+                  <button className="btn secondary" type="button" onClick={() => shift(shiftMonth(cursor, -1))}>Prev</button>
+                  <button className="btn secondary" type="button" onClick={() => shift(new Date())}>Today</button>
+                  <button className="btn secondary" type="button" onClick={() => shift(shiftMonth(cursor, 1))}>Next</button>
+                </div>
+              }
+            >
               <p className="muted">{month.label} · {openDays.size} open {openDays.size === 1 ? "day" : "days"}</p>
               {loaded && openDays.size === 0 ? <p>{trainer.name} has no open hours this month.</p> : null}
               <div className="cal">
@@ -274,6 +281,10 @@ export function MemberCalendar({
                 <label className="field">
                   <span>Purpose</span>
                   <input value={purpose} onChange={(e) => setPurpose(e.target.value)} />
+                </label>
+                <label className="field">
+                  <span>Transaction reference number</span>
+                  <input value={reference} onChange={(e) => setReference(e.target.value)} />
                 </label>
                 <label className="field">
                   <span>Payment proof</span>

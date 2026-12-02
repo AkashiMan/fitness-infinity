@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, php, readCache } from "../../lib/api";
+import { formatDays } from "../../lib/days";
 import { EmptyState, Modal, PageHeader, SkeletonList, StatusChip, useConfirm } from "../../components/ui";
 
 const empty = { id: "", name: "", description: "", benefits: "", durationDays: "30", pricePhp: "1500", isActive: true };
@@ -100,7 +101,7 @@ export function AdminPackages() {
                 <StatusChip status={plan.isActive ? "active" : "inactive"} />
               </div>
               <div className="plan-price">{php(plan.pricePhp)}</div>
-              <div className="muted">/ {plan.durationDays} days</div>
+              <div className="muted">/ {formatDays(plan.durationDays)}</div>
               <ul className="plan-benefits">
                 {plan.benefits?.length ? plan.benefits.map((benefit: string) => (
                   <li key={benefit}><CheckIcon />{benefit}</li>

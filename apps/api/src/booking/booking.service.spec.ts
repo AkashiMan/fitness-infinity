@@ -1,4 +1,4 @@
-import { BadRequestException, ValidationPipe } from "@nestjs/common";
+import { BadRequestException, ConflictException, ValidationPipe } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { CancelSessionDto } from "./cancellation";
@@ -8,7 +8,7 @@ import { BookingService, earliestBookableAt } from "./booking.service";
 const pipe = new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true });
 
 function prismaMock() {
-  return {
+  const prisma = {
     appointment: {
       findMany: vi.fn(),
       findFirst: vi.fn(),
@@ -26,8 +26,14 @@ function prismaMock() {
     refund: { create: vi.fn(), update: vi.fn() },
     cancellationRequest: { create: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
     trainer: { findUnique: vi.fn() },
-    $transaction: vi.fn(async (ops: unknown[]) => ops),
+    $queryRaw: vi.fn().mockResolvedValue([{ id: "t1" }]),
+    $transaction: vi.fn(),
   };
+  prisma.$transaction.mockImplementation(async (ops: unknown) => {
+    if (typeof ops === "function") return (ops as (client: typeof prisma) => unknown)(prisma);
+    return ops;
+  });
+  return prisma;
 }
 
 describe("BookingService rules", () => {
@@ -90,6 +96,83 @@ describe("BookingService rules", () => {
     prisma.gymSettings.findUniqueOrThrow.mockResolvedValue({ sessionFeePhp: 50 });
     prisma.appointment.create.mockRejectedValue(new Prisma.PrismaClientKnownRequestError("conflict", { code: "P2002", clientVersion: "test" }));
     await expect(service.book("m1", undefined, startsAt, "Training", 1)).rejects.toThrow(/waiting for your trainer/i);
+  });
+
+  it("returns 409 when the slot index rejects the second booking", async () => {
+    const startsAt = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+    startsAt.setUTCMinutes(0, 0, 0);
+    prisma.membership.findFirst.mockResolvedValue({ id: "m1" });
+    prisma.appointment.findFirst.mockResolvedValue(null);
+    prisma.profile.findUniqueOrThrow.mockResolvedValue({ id: "m1", chosenTrainerId: "t1", goal: "Strength" });
+    prisma.trainer.findUnique.mockResolvedValue({ id: "t1", isActive: true });
+    prisma.trainerAvailability.findFirst.mockResolvedValue({ id: "w1" });
+    prisma.gymSettings.findUniqueOrThrow.mockResolvedValue({ sessionFeePhp: 50 });
+    let created = 0;
+    prisma.appointment.create.mockImplementation(async () => {
+      created += 1;
+      if (created === 1) return { id: "a1" };
+      throw new Prisma.PrismaClientKnownRequestError("conflict", {
+        code: "P2002",
+        clientVersion: "test",
+        meta: { target: "appointments_one_slot_per_trainer" },
+      });
+    });
+    const [first, second] = await Promise.allSettled([
+      service.book("m1", undefined, startsAt, "Training", 1),
+      service.book("m1", undefined, startsAt, "Training", 1),
+    ]);
+    const successes = [first, second].filter((row) => row.status === "fulfilled");
+    const failures = [first, second].filter((row) => row.status === "rejected");
+    expect(successes).toHaveLength(1);
+    expect(failures).toHaveLength(1);
+    const error = (failures[0] as PromiseRejectedResult).reason as ConflictException;
+    expect(error).toBeInstanceOf(ConflictException);
+    expect(error.getStatus()).toBe(409);
+    expect(error.message).toMatch(/just taken/);
+  });
+
+  it("returns 409 when PostgreSQL wraps an exclusion violation", async () => {
+    const startsAt = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+    startsAt.setUTCMinutes(0, 0, 0);
+    const overlap = new Prisma.PrismaClientKnownRequestError("exclusion", {
+      code: "P2004",
+      clientVersion: "test",
+      meta: {
+        driverAdapterError: {
+          cause: {
+            originalCode: "23P01",
+            constraint: { name: "appointments_no_overlapping_time" },
+          },
+        },
+      },
+    });
+    prisma.membership.findFirst.mockResolvedValue({ id: "m1" });
+    prisma.appointment.findFirst.mockResolvedValue(null);
+    prisma.profile.findUniqueOrThrow.mockResolvedValue({ id: "m1", chosenTrainerId: "t1", goal: "Strength" });
+    prisma.trainer.findUnique.mockResolvedValue({ id: "t1", isActive: true });
+    prisma.trainerAvailability.findFirst.mockResolvedValue({ id: "w1" });
+    prisma.gymSettings.findUniqueOrThrow.mockResolvedValue({ sessionFeePhp: 50 });
+    prisma.appointment.create.mockRejectedValue(overlap);
+    await expect(service.book("m1", undefined, startsAt, "Training", 1)).rejects.toMatchObject({
+      status: 409,
+      message: "That time was just taken. Please pick another slot.",
+    });
+
+    const current = new Date(Date.now() + 6 * 24 * 60 * 60 * 1000);
+    const next = new Date(current.getTime() + 24 * 60 * 60 * 1000);
+    prisma.appointment.findUnique.mockResolvedValue({
+      id: "a1",
+      memberId: "m1",
+      trainerId: "t1",
+      status: "paid",
+      startsAt: current,
+      endsAt: new Date(current.getTime() + 60 * 60 * 1000),
+    });
+    prisma.appointment.update.mockRejectedValue(overlap);
+    await expect(service.reschedule("m1", "a1", next)).rejects.toMatchObject({
+      status: 409,
+      message: "That time was just taken. Please pick another slot.",
+    });
   });
 
   it("expires stale unpaid holds", async () => {

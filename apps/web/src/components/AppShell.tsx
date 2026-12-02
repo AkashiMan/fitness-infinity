@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { supabase } from "../lib/supabase";
+import { signOut as endSession } from "../lib/session";
 import { api, prefetch } from "../lib/api";
 import { applyColorScheme } from "../lib/scheme";
 import { Me } from "../App";
+import { usePublicSite } from "../lib/publicSite";
 import { AnnouncementBell } from "./AnnouncementBell";
 import { MenuToggleIcon, useConfirm } from "./ui";
 
@@ -32,13 +33,15 @@ const nav = {
     ["Membership", "/member/packages"],
     ["Book a Trainer", "/member/book"],
     ["Diet Plan", "/member/food"],
+    ["Messages", "/member/messages"],
     ["Profile", "/member/profile"],
   ],
   trainer: [
     ["Home", "/trainer"],
     ["Availability", "/trainer/availability"],
-    ["Appointments", "/trainer/appointments"],
+    ["Sessions", "/trainer/appointments"],
     ["Members", "/trainer/members"],
+    ["Messages", "/trainer/messages"],
     ["Certificates", "/trainer/certificates"],
     ["Profile", "/trainer/profile"],
   ],
@@ -74,7 +77,8 @@ function NavGlyph({ label }: { label: string }) {
   if (label === "Book a Trainer") return <svg {...common}><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M4 10h16" /><path d="m9 15 2 2 4-4" /></svg>;
   if (label === "Diet Plan") return <svg {...common}><path d="M6 3v8a3 3 0 0 0 6 0V3M9 3v18M16 4v7a3 3 0 0 0 3 3h0a2 2 0 0 0 2-2V8" /></svg>;
   if (label === "Availability") return <svg {...common}><circle cx="12" cy="12" r="8" /><path d="M12 8v5l3 2" /></svg>;
-  if (label === "Appointments") return <svg {...common}><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M9 14l2 2 4-4" /></svg>;
+  if (label === "Sessions") return <svg {...common}><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M9 14l2 2 4-4" /></svg>;
+  if (label === "Messages") return <svg {...common}><path d="M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8l-4 3v-3H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z" /></svg>;
   return <svg {...common}><circle cx="12" cy="12" r="3" /></svg>;
 }
 
@@ -98,6 +102,9 @@ export function AppShell({
   onSignOut: () => void;
 }) {
   const confirmAction = useConfirm();
+  const publicSite = usePublicSite();
+  const gymName = publicSite.site?.settings.gymName || "Fitness Infinity";
+  const logo = publicSite.site?.images.find((image) => image.kind === "logo");
   const location = useLocation();
   const menuButton = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -157,7 +164,7 @@ export function AppShell({
       tone: "danger",
       success: "Signed out",
       run: async () => {
-        await supabase.auth.signOut();
+        await endSession();
         onSignOut();
       },
     });
@@ -184,7 +191,7 @@ export function AppShell({
       {open ? <button className="backdrop" type="button" aria-label="Close menu" onClick={() => setOpen(false)} /> : null}
       <aside ref={drawerRef} id="app-drawer" className={`sidebar ${open ? "open" : ""}`} tabIndex={-1} aria-label="Menu">
         <div className="brand">
-          <div className="avatar" aria-hidden="true">{me.avatarUrl ? <img src={me.avatarUrl} alt="" /> : initials}</div>
+          {logo ? <img className="avatar" src={logo.url} alt="" /> : <div className="avatar" aria-hidden="true">{me.avatarUrl ? <img src={me.avatarUrl} alt="" /> : initials}</div>}
           <div>
             <strong>{me.fullName || me.email}</strong>
             <div className="muted">{me.role === "super_admin" ? roleLabel.super_admin : roleLabel[area]}</div>
@@ -211,7 +218,7 @@ export function AppShell({
         ))}
         <div className="sidebar-foot">
           <div className="status-chip">All systems operational</div>
-          <div className="wordmark"><DumbbellIcon /> Fitness Infinity</div>
+          <div className="wordmark">{logo ? <img src={logo.url} alt="" width={22} height={22} /> : <DumbbellIcon />} {gymName}</div>
           <button
             type="button"
             className="scheme-switch"

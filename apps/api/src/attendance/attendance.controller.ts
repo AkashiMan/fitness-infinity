@@ -1,9 +1,10 @@
-import { Body, Controller, Delete, Get, Header, Param, Post, Query, Res, StreamableFile } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, HttpException, HttpStatus, Param, ParseUUIDPipe, Post, Query, Req, Res, StreamableFile } from "@nestjs/common";
+import type { Request } from "express";
 import { AttendanceMethod } from "@prisma/client";
 import { Type } from "class-transformer";
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from "class-validator";
 import type { Response } from "express";
-import { CurrentUser, Roles } from "../auth/auth.decorators";
+import { CurrentUser, Public, Roles } from "../auth/auth.decorators";
 import { AuthUser } from "../auth/auth.types";
 import { REPORT_PRESETS, type ReportPreset } from "../reports/range";
 import { AttendanceService, type AttendanceQuery } from "./attendance.service";
@@ -14,6 +15,14 @@ class PageQuery {
 
 class ScanDto {
   @IsString() @MinLength(8) @MaxLength(500) token!: string;
+}
+
+class PublicCheckInDto extends ScanDto {
+  @IsString() @MinLength(20) @MaxLength(200) deskToken!: string;
+}
+
+class DeskDeviceDto {
+  @IsOptional() @IsString() @MaxLength(80) label?: string;
 }
 
 class ManualDto {
@@ -85,6 +94,21 @@ export class AdminAttendanceController {
     return this.attendance.manual(user, body.memberId);
   }
 
+  @Post("desk-device")
+  createDesk(@CurrentUser() user: AuthUser, @Body() body: DeskDeviceDto) {
+    return this.attendance.createDeskDevice(user, body.label);
+  }
+
+  @Get("desk-devices")
+  deskDevices(@CurrentUser() user: AuthUser) {
+    return this.attendance.listDeskDevices(user);
+  }
+
+  @Post("desk-devices/:id/revoke")
+  revokeDesk(@CurrentUser() user: AuthUser, @Param("id", ParseUUIDPipe) id: string) {
+    return this.attendance.revokeDeskDevice(user, id);
+  }
+
   @Get("calendar")
   calendar(@CurrentUser() user: AuthUser, @Query() query: CalendarQuery) {
     return this.attendance.calendar(user, query.month);
@@ -112,5 +136,24 @@ export class AdminAttendanceController {
   @Roles("super_admin")
   remove(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: DeleteDto) {
     return this.attendance.remove(user, id, body.reason);
+  }
+}
+
+const deskHits = new Map<string, number[]>();
+
+@Public()
+@Controller("public")
+export class PublicCheckInController {
+  constructor(private readonly attendance: AttendanceService) {}
+
+  @Post("check-in")
+  checkIn(@Req() req: Request, @Body() body: PublicCheckInDto) {
+    const address = req.socket?.remoteAddress || "unknown";
+    const now = Date.now();
+    const recent = (deskHits.get(address) || []).filter((at) => now - at < 60_000);
+    if (recent.length >= 30) throw new HttpException("Too many check-ins. Try again in a minute.", HttpStatus.TOO_MANY_REQUESTS);
+    recent.push(now);
+    deskHits.set(address, recent);
+    return this.attendance.deskScan(body.token, body.deskToken);
   }
 }
