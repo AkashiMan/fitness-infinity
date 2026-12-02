@@ -30,6 +30,7 @@ const nav = {
   member: [
     ["Home", "/member"],
     ["My QR", "/member/attendance"],
+    ["Check-in", "/check-in"],
     ["Membership", "/member/packages"],
     ["Book a Trainer", "/member/book"],
     ["Diet Plan", "/member/food"],
@@ -63,6 +64,7 @@ function NavGlyph({ label }: { label: string }) {
   if (label === "Members") return <svg {...common}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="3" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a3 3 0 0 1 0 5.75" /></svg>;
   if (label === "Attendance") return <svg {...common}><rect x="6" y="4" width="12" height="16" rx="2" /><path d="M9 4.5h6v2H9z" /><path d="m8.5 12 2 2 4-4" /></svg>;
   if (label === "My QR") return <svg {...common}><rect x="4" y="4" width="6" height="6" /><rect x="14" y="4" width="6" height="6" /><rect x="4" y="14" width="6" height="6" /><path d="M14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z" /></svg>;
+  if (label === "Check-in") return <svg {...common}><rect x="6" y="4" width="12" height="16" rx="2" /><path d="M9 4.5h6v2H9z" /><path d="m8.5 12 2 2 4-4" /></svg>;
   if (label === "Trainers") return <svg {...common}><path d="M6 8v8M18 8v8M4 10v4M20 10v4M6 12h12" /></svg>;
   if (label === "Packages") return <svg {...common}><path d="M12 3 4 7v10l8 4 8-4V7l-8-4Z" /><path d="M12 7v10" /></svg>;
   if (label === "Payments") return <svg {...common}><rect x="3" y="6" width="18" height="13" rx="2" /><path d="M3 10h18M7 15h4" /></svg>;

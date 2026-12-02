@@ -1,7 +1,7 @@
 import { ForbiddenException, HttpException, NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { manilaDay } from "../reports/range";
-import { AttendanceService } from "./attendance.service";
+import { AttendanceService, planAllowsMemberScan } from "./attendance.service";
 import { consumeAttendanceToken, readAttendanceToken, resetAttendanceTokenLimit, signAttendanceToken } from "./token";
 
 const actor = { id: "admin-1", email: "admin@gym.test", role: "admin" as const, fullName: "Sam" };
@@ -181,6 +181,57 @@ describe("front desk authorization", () => {
       if (previous === undefined) delete process.env.ATTENDANCE_QR_SECRET;
       else process.env.ATTENDANCE_QR_SECRET = previous;
     }
+  });
+});
+
+describe("member check-in access", () => {
+  const member = { id: "member-9", email: "member@gym.test", role: "member" as const, fullName: "Ana" };
+
+  it("recognizes monthly and 3-month plans, and refuses a day pass", () => {
+    expect(planAllowsMemberScan({ name: "Monthly", durationDays: 30 })).toBe(true);
+    expect(planAllowsMemberScan({ name: "30 days", durationDays: 30 })).toBe(true);
+    expect(planAllowsMemberScan({ name: "3months", durationDays: 90 })).toBe(true);
+    expect(planAllowsMemberScan({ name: "3 months", durationDays: 10 })).toBe(true);
+    expect(planAllowsMemberScan({ name: "Quarterly", durationDays: 90 })).toBe(true);
+    expect(planAllowsMemberScan({ name: "Walk-IN Fee", durationDays: 1 })).toBe(false);
+  });
+
+  it("lets an active monthly member scan without a front-desk device", async () => {
+    const previous = process.env.ATTENDANCE_QR_SECRET;
+    process.env.ATTENDANCE_QR_SECRET = "test-secret";
+    try {
+      const { token } = signAttendanceToken("member-1", "test-secret");
+      const prisma = {
+        membership: {
+          findMany: vi.fn().mockResolvedValue([{ plan: { name: "Monthly", durationDays: 30 } }]),
+          findFirst: vi.fn().mockResolvedValue(null),
+        },
+        profile: { findUnique: vi.fn().mockResolvedValue({ id: "member-1", fullName: "Ana", email: "ana@gym.test", role: "member" }) },
+        attendance: {
+          findUnique: vi.fn().mockResolvedValue(null),
+          create: vi.fn().mockResolvedValue({ membershipStatus: "No membership", checkedInAt: new Date("2026-12-02T01:00:00.000Z") }),
+        },
+      };
+      const result = await new AttendanceService(prisma as never).memberScan(member, token);
+      expect(result.code).toBe("checked_in");
+      expect(prisma.attendance.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ memberId: "member-1", method: "qr", scannedById: "member-9", kioskDeviceId: null }),
+      }));
+    } finally {
+      if (previous === undefined) delete process.env.ATTENDANCE_QR_SECRET;
+      else process.env.ATTENDANCE_QR_SECRET = previous;
+    }
+  });
+
+  it("refuses a member without an active monthly or 3-month plan", async () => {
+    const prisma = {
+      membership: { findMany: vi.fn().mockResolvedValue([{ plan: { name: "Walk-IN Fee", durationDays: 1 } }]) },
+      profile: { findUnique: vi.fn() },
+    };
+    await expect(new AttendanceService(prisma as never).memberScan(member, "a-member-qr-token")).rejects.toThrow(
+      "This check-in is for an active monthly or 3-month membership.",
+    );
+    expect(prisma.profile.findUnique).not.toHaveBeenCalled();
   });
 });
 

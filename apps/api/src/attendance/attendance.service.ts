@@ -32,6 +32,15 @@ function deskHash(token: string) {
 }
 
 const REVOKED_DEVICE = "This device is no longer authorized. Please contact the administrator.";
+const MEMBER_SCAN_REFUSAL = "This check-in is for an active monthly or 3-month membership.";
+
+export function planAllowsMemberScan(plan: { name: string; durationDays: number }) {
+  const name = plan.name.trim().toLowerCase().replace(/\s+/g, " ");
+  const days = plan.durationDays;
+  const monthly = (days >= 28 && days <= 31) || name === "monthly";
+  const quarter = (days >= 89 && days <= 92) || name === "3 months" || name === "3 month" || name === "3months" || name === "quarterly";
+  return monthly || quarter;
+}
 
 function databaseErrorText(error: unknown) {
   const messages: string[] = [];
@@ -99,6 +108,30 @@ export class AttendanceService {
   async scan(actor: AuthUser, token: string) {
     staff(actor);
     return this.scanToken(token, actor.id);
+  }
+
+  async memberScanAccess(actor: AuthUser) {
+    if (actor.role !== "member") throw new ForbiddenException("You cannot access this workspace");
+    return { allowed: await this.memberScanAllowed(actor.id) };
+  }
+
+  async memberScan(actor: AuthUser, token: string) {
+    if (actor.role !== "member") throw new ForbiddenException("You cannot access this workspace");
+    if (!await this.memberScanAllowed(actor.id)) throw new ForbiddenException(MEMBER_SCAN_REFUSAL);
+    return this.scanToken(token, actor.id);
+  }
+
+  private async memberScanAllowed(memberId: string, now = new Date()) {
+    const rows = await this.prisma.membership.findMany({
+      where: {
+        memberId,
+        status: "active",
+        startsAt: { lte: now },
+        endsAt: { gte: now },
+      },
+      select: { plan: { select: { name: true, durationDays: true } } },
+    });
+    return rows.some((row) => planAllowsMemberScan(row.plan));
   }
 
   async deskScan(token: string, deskToken: string) {

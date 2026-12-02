@@ -73,6 +73,16 @@ export class MemberAttendanceController {
     return this.attendance.token(user);
   }
 
+  @Get("scan-access")
+  scanAccess(@CurrentUser() user: AuthUser) {
+    return this.attendance.memberScanAccess(user);
+  }
+
+  @Post("scan")
+  memberScan(@CurrentUser() user: AuthUser, @Body() body: ScanDto) {
+    return this.attendance.memberScan(user, body.token);
+  }
+
   @Get()
   history(@CurrentUser() user: AuthUser, @Query() query: PageQuery) {
     return this.attendance.history(user, query.page || 1);
