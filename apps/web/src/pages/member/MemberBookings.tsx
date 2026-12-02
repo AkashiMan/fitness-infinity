@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api, php, readCache } from "../../lib/api";
 import { startsThatFit } from "../../lib/sessionRange";
-import { fmt } from "../../lib/time";
+import { fmt, sessionStatusLabel } from "../../lib/time";
 import { Modal, PageHeader, QrImage, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, useConfirm } from "../../components/ui";
 import { pesoCents, splitEmergencyFee } from "../../lib/emergencyShare";
 
@@ -42,8 +42,9 @@ export function MemberBookings({
     document.getElementById(`booking-${focusId}`)?.scrollIntoView({ block: "start" });
   }, [focusId, rows]);
 
+  const waiting = (status: string) => ["awaiting_payment", "verifying", "paid"].includes(status);
   const movable = (status: string, endsAt: string) =>
-    !["completed", "cancelled", "expired", "no_show"].includes(status) && new Date(endsAt) > new Date();
+    !waiting(status) && !["completed", "cancelled", "expired", "no_show"].includes(status) && new Date(endsAt) > new Date();
   const open = rows.filter((booking) => !["cancelled", "expired", "completed", "no_show"].includes(booking.status));
   const awaiting = rows.filter((booking) => booking.status === "awaiting_payment");
   const next = open.find((booking) => new Date(booking.startsAt) >= new Date());
@@ -111,7 +112,7 @@ export function MemberBookings({
                 {a.cancellationRequest?.status === "pending" ? (
                   <span className="chip warn">Cancellation pending</span>
                 ) : (
-                  <StatusChip status={a.status} />
+                  <StatusChip status={sessionStatusLabel(a.status, a.startsAt)} />
                 )}
               </div>
               <p className="price-desc">{a.purpose}</p>
@@ -214,7 +215,7 @@ export function MemberBookings({
                   ) : null}
                 </>
               ) : null}
-              {["awaiting_payment", "verifying", "paid", "approved"].includes(a.status) ? (
+              {a.status === "approved" ? (
                 <button className="btn danger" onClick={() => openCancel(a.id)}>Cancel</button>
               ) : null}
             </article>

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { Me } from "../../App";
 import { api, readCache } from "../../lib/api";
-import { clockRange, fmt } from "../../lib/time";
+import { clockRange, fmt, sessionStatusLabel } from "../../lib/time";
 import { EmptyState, PageHeader, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, greeting } from "../../components/ui";
 
 export function TrainerHome() {
@@ -47,7 +47,7 @@ export function TrainerHome() {
                   <div className="session-main">
                     <div className="session-head">
                       <strong>{row.member.fullName || row.member.email}</strong>
-                      <StatusChip status={row.status} />
+                      <StatusChip status={sessionStatusLabel(row.status, row.startsAt)} />
                     </div>
                     <div className="muted">{fmt(row.startsAt)} – {fmt(row.endsAt, "h:mm a")}</div>
                   </div>
@@ -66,7 +66,7 @@ export function TrainerHome() {
                   <div className="session-main">
                     <div className="session-head">
                       <strong>{row.member.fullName || row.member.email}</strong>
-                      <StatusChip status={row.status} />
+                      <StatusChip status={sessionStatusLabel(row.status, row.startsAt)} />
                     </div>
                     <div className="muted">{fmt(row.startsAt)} – {fmt(row.endsAt, "h:mm a")}</div>
                   </div>
