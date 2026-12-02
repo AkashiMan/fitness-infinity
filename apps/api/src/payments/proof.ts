@@ -1,12 +1,13 @@
 import { createHash } from "crypto";
 import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import type { PrismaService } from "../prisma";
 
 export const REFERENCE_USED = "This reference number was already used.";
 export const RECEIPT_USED = "This receipt was already submitted.";
 
 type ProofClient = {
-  $executeRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
+  $queryRaw: PrismaService["$queryRaw"];
   payment: {
     findFirst: (args: {
       where: Prisma.PaymentWhereInput;
@@ -20,6 +21,10 @@ type ProofClient = {
     }) => Promise<{ id: string } | null>;
   };
 };
+
+async function lockGymSettings(tx: ProofClient) {
+  await tx.$queryRaw`SELECT id FROM gym_settings WHERE id = 'default' FOR UPDATE`;
+}
 
 export function proofSha256(bytes: Buffer) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -36,14 +41,13 @@ export async function assertFreshReference(
   tx: ProofClient,
   input: { reference: string; paymentId?: string; membershipId?: string },
 ) {
-  const key = input.reference.toLowerCase();
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`ref:${key}`}))`;
+  await lockGymSettings(tx);
   const paymentWhere: Prisma.PaymentWhereInput = {
-    reference: { equals: input.reference, mode: "insensitive" },
+    reference: { equals: input.reference },
     ...(input.paymentId ? { id: { not: input.paymentId } } : {}),
   };
   const membershipWhere: Prisma.MembershipWhereInput = {
-    reference: { equals: input.reference, mode: "insensitive" },
+    reference: { equals: input.reference },
     ...(input.membershipId ? { id: { not: input.membershipId } } : {}),
   };
   const [paymentRef, membershipRef] = await Promise.all([
@@ -58,7 +62,7 @@ export async function assertFreshPayment(
   input: { reference: string; proofSha256: string; paymentId?: string; membershipId?: string },
 ) {
   await assertFreshReference(tx, input);
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sha:${input.proofSha256}`}))`;
+  await lockGymSettings(tx);
   const [paymentHash, membershipHash] = await Promise.all([
     tx.payment.findFirst({
       where: {
@@ -89,7 +93,7 @@ export async function duplicateMarks(
     reference
       ? client.payment.findFirst({
           where: {
-            reference: { equals: reference, mode: "insensitive" },
+            reference: { equals: reference },
             ...(row.paymentId ? { id: { not: row.paymentId } } : {}),
           },
           select: { id: true },
@@ -98,7 +102,7 @@ export async function duplicateMarks(
     reference
       ? client.membership.findFirst({
           where: {
-            reference: { equals: reference, mode: "insensitive" },
+            reference: { equals: reference },
             ...(row.membershipId ? { id: { not: row.membershipId } } : {}),
           },
           select: { id: true },

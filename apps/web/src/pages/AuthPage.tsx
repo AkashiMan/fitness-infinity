@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { beginSignupCode, finishSignupCode, supabase } from "../lib/supabase";
+import { beginSignupCode, finishSignupCode, readSession, signIn, signOut } from "../lib/session";
 import { api } from "../lib/api";
 
 function EyeIcon({ off }: { off: boolean }) {
@@ -91,15 +91,14 @@ export function AuthPage({
           body: JSON.stringify({ email, password, code: token }),
         });
         finishSignupCode();
-        const { error: err } = await supabase.auth.signInWithPassword({ email, password });
+        const err = await signIn(email, password);
         if (err) throw err;
         await onAuthed();
         return;
       }
       if (register) {
         beginSignupCode();
-        const existing = await supabase.auth.getSession();
-        if (existing.data.session) await supabase.auth.signOut();
+        if (readSession()) await signOut();
         const result = await api<{ digits: number }>("/register/start", {
           method: "POST",
           body: JSON.stringify({ email, password, fullName, website }),
@@ -113,13 +112,13 @@ export function AuthPage({
         return;
       }
       finishSignupCode();
-      const { error: err } = await supabase.auth.signInWithPassword({ email, password });
+      const err = await signIn(email, password);
       if (err) throw err;
       await onAuthed();
     } catch (err) {
       if (register && !codeStep) finishSignupCode();
       const message = err instanceof Error ? err.message : "Could not sign in";
-      if (/deactivated/i.test(message)) await supabase.auth.signOut();
+      if (/deactivated/i.test(message)) await signOut();
       const unconfirmed = /email not confirmed/i.test(message) || (err as { code?: string }).code === "email_not_confirmed";
       const badCode = codeStep && /otp|token|expired|invalid/i.test(message);
       setError(

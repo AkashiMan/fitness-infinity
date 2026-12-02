@@ -360,8 +360,8 @@ export class AttendanceService {
         ? {
             member: {
               OR: [
-                { fullName: { contains: needle, mode: "insensitive" } },
-                { email: { contains: needle, mode: "insensitive" } },
+                { fullName: { contains: needle } },
+                { email: { contains: needle } },
               ],
             },
           }

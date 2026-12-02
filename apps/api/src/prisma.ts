@@ -1,8 +1,7 @@
 import { Injectable, OnModuleInit } from "@nestjs/common";
-import { PrismaPg } from "./generated/pg-adapter.js";
+import { PrismaMariaDb } from "@prisma/adapter-mariadb";
 import { PrismaClient } from "@prisma/client";
 import "./compiler-files.js";
-import { pgBridgeStream } from "./pg-bridge-stream.js";
 
 export type BlockedSlotRecord = {
   id: string;
@@ -70,8 +69,28 @@ type CatalogFoodDelegate = {
   findFirst(args: { where: { id: string; isActive: boolean } }): Promise<CatalogFood | null>;
 };
 
+export function textList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string");
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      if (Array.isArray(parsed)) return parsed.filter((item): item is string => typeof item === "string");
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 export function catalogFoods(client: object): CatalogFoodDelegate {
-  return (client as unknown as { food: CatalogFoodDelegate }).food;
+  const foods = (client as unknown as { food: CatalogFoodDelegate }).food;
+  return {
+    findMany: async (args) => (await foods.findMany(args)).map((row) => ({ ...row, aliases: textList(row.aliases) })),
+    findFirst: async (args) => {
+      const row = await foods.findFirst(args);
+      return row ? { ...row, aliases: textList(row.aliases) } : null;
+    },
+  };
 }
 
 export type MemberFoodLog = {
@@ -116,17 +135,27 @@ export function memberFoodLogs(client: object): MemberFoodLogDelegate {
   return (client as unknown as { foodLog: MemberFoodLogDelegate }).foodLog;
 }
 
+function mysqlUrlFromEnv() {
+  const explicit = process.env.MYSQL_DATABASE_URL?.trim() || "";
+  if (explicit) return { url: explicit, source: "MYSQL_DATABASE_URL" };
+  const host = process.env.DB_HOST?.trim() || "";
+  const user = process.env.DB_USER?.trim() || "";
+  const database = process.env.DB_NAME?.trim() || "";
+  const port = process.env.DB_PORT?.trim() || "3306";
+  const password = process.env.DB_PASSWORD ?? "";
+  if (!host || !user || !database) return { url: "", source: "missing" };
+  const url = `mysql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(database)}`;
+  return { url, source: "DB_HOST" };
+}
+
 export function databaseSettings() {
-  const preferred = process.env.SUPABASE_DATABASE_URL?.trim();
-  const fallback = process.env.DATABASE_URL?.trim();
-  const url = preferred || fallback || "";
-  const source = preferred ? "SUPABASE_DATABASE_URL" : fallback ? "DATABASE_URL" : "missing";
+  const { url, source } = mysqlUrlFromEnv();
   let host: string | null = null;
   let port: number | null = null;
   if (url) {
     try {
       const parsed = new URL(url);
-      const parsedPort = Number(parsed.port || (parsed.protocol === "postgresql:" ? 5432 : 0));
+      const parsedPort = Number(parsed.port || 3306);
       if (parsed.hostname && parsedPort) {
         host = parsed.hostname;
         port = parsedPort;
@@ -141,27 +170,15 @@ export function databaseSettings() {
 
 function databaseUrl() {
   const { url } = databaseSettings();
-  if (!url) throw new Error("SUPABASE_DATABASE_URL is not set");
+  if (!url) throw new Error("MYSQL_DATABASE_URL is not set");
   return url;
 }
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit {
   constructor() {
-    const connectionString = databaseUrl();
-    const bridgeUrl = process.env.PG_BRIDGE_URL?.trim();
-    const bridgeSecret = process.env.BRIDGE_SECRET?.trim();
-    const bridge = Boolean(bridgeUrl && bridgeSecret);
     super({
-      adapter: new PrismaPg({
-        connectionString,
-        max: bridge ? 4 : 1,
-        idleTimeoutMillis: bridge ? 20_000 : undefined,
-        connectionTimeoutMillis: bridge ? 10_000 : 20_000,
-        query_timeout: bridge ? 15_000 : undefined,
-        ssl: /supabase\.(com|co)\b/i.test(connectionString) ? { rejectUnauthorized: false } : undefined,
-        stream: bridge ? pgBridgeStream(bridgeUrl!, bridgeSecret!) : undefined,
-      }),
+      adapter: new PrismaMariaDb(databaseUrl()),
     });
   }
 

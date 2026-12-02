@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { supabase } from "../lib/supabase";
+import { signOut as endSession } from "../lib/session";
 import { api, prefetch } from "../lib/api";
 import { applyColorScheme } from "../lib/scheme";
 import { Me } from "../App";
@@ -164,7 +164,7 @@ export function AppShell({
       tone: "danger",
       success: "Signed out",
       run: async () => {
-        await supabase.auth.signOut();
+        await endSession();
         onSignOut();
       },
     });

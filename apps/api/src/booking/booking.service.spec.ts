@@ -26,6 +26,7 @@ function prismaMock() {
     refund: { create: vi.fn(), update: vi.fn() },
     cancellationRequest: { create: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
     trainer: { findUnique: vi.fn() },
+    $queryRaw: vi.fn().mockResolvedValue([{ id: "t1" }]),
     $transaction: vi.fn(),
   };
   prisma.$transaction.mockImplementation(async (ops: unknown) => {

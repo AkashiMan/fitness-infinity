@@ -1,4 +1,3 @@
-import { createHash } from "crypto";
 import {
   CanActivate,
   ExecutionContext,
@@ -7,45 +6,8 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import { Prisma, Role } from "@prisma/client";
-import { createClient } from "@supabase/supabase-js";
 import { PrismaService } from "../prisma";
-
-const AUTH_TTL_MS = 30_000;
-
-type CachedAuth = {
-  id: string;
-  email: string;
-  role: Role;
-  fullName: string | null;
-  exp: number;
-};
-
-const verified = new Map<string, CachedAuth>();
-
-function tokenKey(token: string) {
-  return createHash("sha256").update(token).digest("hex");
-}
-
-function readVerified(token: string) {
-  const key = tokenKey(token);
-  const row = verified.get(key);
-  if (!row) return null;
-  if (row.exp <= Date.now()) {
-    verified.delete(key);
-    return null;
-  }
-  return row;
-}
-
-function remember(token: string, user: Omit<CachedAuth, "exp">) {
-  const now = Date.now();
-  verified.set(tokenKey(token), { ...user, exp: now + AUTH_TTL_MS });
-  if (verified.size <= 200) return;
-  for (const [key, row] of verified) {
-    if (row.exp <= now) verified.delete(key);
-  }
-}
+import { authSecret, readAccess } from "./tokens";
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -65,67 +27,31 @@ export class AuthGuard implements CanActivate {
     const header = String(req.headers.authorization || "");
     const token = header.startsWith("Bearer ") ? header.slice(7) : "";
     if (!token) throw new UnauthorizedException("Missing access token");
+    if (!authSecret()) throw new UnauthorizedException("Server auth is not configured");
 
-    const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-    const supabaseKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-    if (!supabaseUrl || !supabaseKey) throw new UnauthorizedException("Server auth is not configured");
+    const claims = readAccess(token);
+    if (!claims) throw new UnauthorizedException("Invalid or expired token");
 
-    const cached = readVerified(token);
-    if (cached) {
-      const live = await this.prisma.profile.findUnique({
-        where: { id: cached.id },
-        select: { isActive: true, email: true },
-      });
-      if (live?.isActive === false) throw new ForbiddenException("Your account is deactivated. Contact the gym.");
-      req.user = {
-        id: cached.id,
-        email: live?.email || cached.email,
-        role: cached.role,
-        fullName: cached.fullName,
-      };
-      return true;
-    }
-
-    const client = createClient(supabaseUrl, supabaseKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
+    const account = await this.prisma.loginAccount.findUnique({
+      where: { id: claims.sub },
+      select: { sessionVersion: true, email: true },
     });
-    const { data, error } = await client.auth.getUser(token);
-    if (error || !data.user?.id) {
+    if (!account || account.sessionVersion !== claims.sv) {
       throw new UnauthorizedException("Invalid or expired token");
     }
 
-    const userId = data.user.id;
-    const email = (data.user.email || `${userId}@unknown.local`).toLowerCase();
-    let profile = await this.prisma.profile.findUnique({
-      where: { id: userId },
-    });
-    if (!profile) {
-      try {
-        profile = await this.prisma.profile.create({
-          data: {
-            id: userId,
-            email,
-            role: "member",
-          },
-        });
-      } catch (error) {
-        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
-        profile = await this.prisma.profile.findUnique({ where: { id: userId } });
-        if (!profile) throw error;
-      }
+    const profile = await this.prisma.profile.findUnique({ where: { id: claims.sub } });
+    if (!profile || !["admin", "member", "trainer", "super_admin"].includes(profile.role)) {
+      throw new UnauthorizedException("Invalid or expired token");
     }
     if (profile.isActive === false) throw new ForbiddenException("Your account is deactivated. Contact the gym.");
-    if (profile.email.toLowerCase() !== email) {
-      await this.prisma.profile.update({ where: { id: profile.id }, data: { email } });
-      profile.email = email;
-    }
+
     req.user = {
       id: profile.id,
       email: profile.email,
       role: profile.role,
       fullName: profile.fullName,
     };
-    remember(token, req.user);
     return true;
   }
 }

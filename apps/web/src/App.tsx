@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom";
-import { awaitingSignupCode, supabase } from "./lib/supabase";
-import { ApiError, api, ensureSession } from "./lib/api";
+import { ApiError, api } from "./lib/api";
+import { awaitingSignupCode, ensureSession, onSession, signOut } from "./lib/session";
 import { applyColorScheme, clearColorScheme } from "./lib/scheme";
 import { AuthPage } from "./pages/AuthPage";
 import { LandingPage } from "./pages/LandingPage";
@@ -75,7 +75,7 @@ export default function App() {
       running = (async () => {
         if (awaitingSignupCode()) {
           const pending = await ensureSession();
-          if (pending) await supabase.auth.signOut();
+          if (pending) await signOut();
           setMe(null);
           return;
         }
@@ -88,7 +88,7 @@ export default function App() {
           setMe(await api<Me>("/me"));
         } catch (error) {
           if (error instanceof ApiError && error.status === 403 && /deactivated/i.test(error.message)) {
-            await supabase.auth.signOut();
+            await signOut();
           }
           setMe(null);
         }
@@ -98,10 +98,12 @@ export default function App() {
       return running;
     };
     void boot();
-    const { data: sub } = supabase.auth.onAuthStateChange(() => {
+    const stop = onSession(() => {
       void boot();
     });
-    return () => sub.subscription.unsubscribe();
+    return () => {
+      stop();
+    };
   }, []);
 
   if (me === undefined) {

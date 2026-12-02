@@ -24,7 +24,7 @@ import type { Request, Response } from "express";
 import { SiteImageKind } from "@prisma/client";
 import { Public, Roles } from "./auth/auth.decorators";
 import { toPublicTrainer } from "./certificates/certificates.rules";
-import { PrismaService } from "./prisma";
+import { PrismaService, textList } from "./prisma";
 import { StorageService } from "./storage";
 
 const WINDOW_MS = 60 * 1000;
@@ -226,7 +226,7 @@ export class PublicSiteController {
       plans: plans.map((plan) => ({
         name: plan.name,
         description: plan.description,
-        benefits: plan.benefits,
+        benefits: textList(plan.benefits),
         durationDays: plan.durationDays,
         pricePhp: Number(plan.pricePhp),
       })),
@@ -337,7 +337,7 @@ export class AdminSiteController {
     const uploaded = await this.storage.uploadSiteImage(file);
     try {
       const saved = await this.prisma.$transaction(async (tx) => {
-        await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(814190)");
+        await tx.$queryRaw`SELECT id FROM gym_settings WHERE id = 'default' FOR UPDATE`;
         if (body.kind === "gallery") {
           const count = await tx.siteImage.count({ where: { kind: "gallery" } });
           if (count >= 8) throw new BadRequestException("The gallery already has 8 images.");

@@ -4,9 +4,8 @@ generator client {
 }
 
 datasource db {
-  provider  = "postgresql"
-  url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+  provider = "mysql"
+  url      = env("MYSQL_DATABASE_URL")
 }
 
 enum SiteImageKind {
@@ -105,17 +104,17 @@ enum MayaCheckoutStatus {
 }
 
 model Profile {
-  id        String   @id @db.Uuid
+  id        String   @id @db.Char(36)
   email     String   @unique
   role      Role     @default(member)
   fullName  String?  @map("full_name")
   phone     String?
-  address   String?
-  avatarPath String? @map("avatar_path")
+  address   String? @db.Text
+  avatarPath String? @map("avatar_path") @db.Text
   goal      String   @default("Maintenance")
   darkMode  Boolean  @default(false) @map("dark_mode")
   isActive  Boolean  @default(true) @map("is_active")
-  chosenTrainerId String? @map("chosen_trainer_id") @db.Uuid
+  chosenTrainerId String? @map("chosen_trainer_id") @db.Char(36)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -148,14 +147,14 @@ model Profile {
 }
 
 model Trainer {
-  id        String   @id @default(uuid()) @db.Uuid
-  profileId String   @unique @map("profile_id") @db.Uuid
+  id        String   @id @default(uuid()) @db.Char(36)
+  profileId String   @unique @map("profile_id") @db.Char(36)
   profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  bio              String?
+  bio              String?  @db.Text
   specialization   String   @default("General Fitness")
   shiftStart       String   @default("08:00") @map("shift_start")
   shiftEnd         String   @default("16:00") @map("shift_end")
-  paymentQrPath    String?  @map("payment_qr_path")
+  paymentQrPath    String?  @map("payment_qr_path") @db.Text
   isActive         Boolean  @default(true) @map("is_active")
   showOnWebsite    Boolean  @default(false) @map("show_on_website")
   createdAt        DateTime @default(now()) @map("created_at")
@@ -172,10 +171,10 @@ model Trainer {
 }
 
 model MembershipPlan {
-  id           String   @id @default(uuid()) @db.Uuid
+  id           String   @id @default(uuid()) @db.Char(36)
   name         String
-  description  String   @default("")
-  benefits     String[] @default([])
+  description  String   @default("") @db.Text
+  benefits     Json     @default("[]")
   durationDays Int      @map("duration_days")
   pricePhp     Decimal  @map("price_php") @db.Decimal(10, 2)
   isActive     Boolean  @default(true) @map("is_active")
@@ -188,20 +187,20 @@ model MembershipPlan {
 }
 
 model Membership {
-  id        String           @id @default(uuid()) @db.Uuid
-  memberId  String           @map("member_id") @db.Uuid
+  id        String           @id @default(uuid()) @db.Char(36)
+  memberId  String           @map("member_id") @db.Char(36)
   member    Profile          @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  planId    String           @map("plan_id") @db.Uuid
+  planId    String           @map("plan_id") @db.Char(36)
   plan      MembershipPlan   @relation(fields: [planId], references: [id])
   startsAt         DateTime         @map("starts_at")
   endsAt           DateTime         @map("ends_at")
   status           MembershipStatus @default(active)
   reference        String?
-  proofStoragePath String?          @map("proof_storage_path")
-  proofSha256      String?          @map("proof_sha256")
-  rejectReason     String?          @map("reject_reason")
+  proofStoragePath String?          @map("proof_storage_path") @db.Text
+  proofSha256      String?          @map("proof_sha256") @db.VarChar(128)
+  rejectReason     String?          @map("reject_reason") @db.Text
   reviewedAt       DateTime?        @map("reviewed_at")
-  reviewedById     String?          @map("reviewed_by_id") @db.Uuid
+  reviewedById     String?          @map("reviewed_by_id") @db.Char(36)
   reviewedBy       Profile?         @relation("MembershipReviewer", fields: [reviewedById], references: [id])
   createdAt        DateTime         @default(now()) @map("created_at")
   updatedAt        DateTime         @updatedAt @map("updated_at")
@@ -218,8 +217,8 @@ model Membership {
 model GymSettings {
   id            String   @id @default("default")
   sessionFeePhp            Decimal  @default(500) @map("session_fee_php") @db.Decimal(10, 2)
-  qrStoragePath            String?  @map("qr_storage_path")
-  membershipQrPath         String?  @map("membership_qr_path")
+  qrStoragePath            String?  @map("qr_storage_path") @db.Text
+  membershipQrPath         String?  @map("membership_qr_path") @db.Text
   cancellationRefundHours  Int      @default(24) @map("cancellation_refund_hours")
   noShowRefundPercent      Int      @default(25) @map("no_show_refund_percent")
   emergencyTrainerSharePercent Int @default(0) @map("emergency_trainer_share_percent")
@@ -247,11 +246,11 @@ model GymTheme {
 }
 
 model Announcement {
-  id          String   @id @default(uuid()) @db.Uuid
+  id          String   @id @default(uuid()) @db.Char(36)
   title       String
-  body        String
+  body        String   @db.Text
   isPublished Boolean  @default(true) @map("is_published")
-  createdById String   @map("created_by_id") @db.Uuid
+  createdById String   @map("created_by_id") @db.Char(36)
   createdBy   Profile  @relation(fields: [createdById], references: [id])
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
@@ -260,8 +259,8 @@ model Announcement {
 }
 
 model TrainerAvailability {
-  id        String   @id @default(uuid()) @db.Uuid
-  trainerId String   @map("trainer_id") @db.Uuid
+  id        String   @id @default(uuid()) @db.Char(36)
+  trainerId String   @map("trainer_id") @db.Char(36)
   trainer   Trainer  @relation(fields: [trainerId], references: [id], onDelete: Cascade)
   startsAt  DateTime @map("starts_at")
   endsAt    DateTime @map("ends_at")
@@ -272,8 +271,8 @@ model TrainerAvailability {
 }
 
 model TrainerWeeklyHour {
-  id        String  @id @default(uuid()) @db.Uuid
-  trainerId String  @map("trainer_id") @db.Uuid
+  id        String  @id @default(uuid()) @db.Char(36)
+  trainerId String  @map("trainer_id") @db.Char(36)
   trainer   Trainer @relation(fields: [trainerId], references: [id], onDelete: Cascade)
   weekday   Int
   enabled   Boolean @default(false)
@@ -285,9 +284,9 @@ model TrainerWeeklyHour {
 }
 
 model Food {
-  id                   String    @id @default(uuid()) @db.Uuid
+  id                   String    @id @default(uuid()) @db.Char(36)
   name                 String
-  aliases              String[]  @default([])
+  aliases              Json      @default("[]")
   kcalPer100g          Decimal?  @map("kcal_per_100g") @db.Decimal(6, 1)
   proteinGPer100g      Decimal?  @map("protein_g_per_100g") @db.Decimal(5, 1)
   defaultServingLabel  String    @map("default_serving_label")
@@ -302,15 +301,15 @@ model Food {
 }
 
 model FoodLog {
-  id        String   @id @default(uuid()) @db.Uuid
-  memberId  String   @map("member_id") @db.Uuid
+  id        String   @id @default(uuid()) @db.Char(36)
+  memberId  String   @map("member_id") @db.Char(36)
   member    Profile  @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  foodId    String?  @map("food_id") @db.Uuid
+  foodId    String?  @map("food_id") @db.Char(36)
   food      Food?    @relation(fields: [foodId], references: [id], onDelete: SetNull)
   loggedOn  DateTime @map("logged_on") @db.Date
   meal      Meal
   name      String
-  notes     String?
+  notes     String?  @db.Text
   grams          Decimal? @db.Decimal(6, 1)
   calories       Int?
   proteinG       Decimal? @map("protein_g") @db.Decimal(6, 1)
@@ -322,8 +321,8 @@ model FoodLog {
 }
 
 model TrainerBlockedSlot {
-  id        String   @id @default(uuid()) @db.Uuid
-  trainerId String   @map("trainer_id") @db.Uuid
+  id        String   @id @default(uuid()) @db.Char(36)
+  trainerId String   @map("trainer_id") @db.Char(36)
   trainer   Trainer  @relation(fields: [trainerId], references: [id], onDelete: Cascade)
   startsAt  DateTime @map("starts_at")
   createdAt DateTime @default(now()) @map("created_at")
@@ -334,20 +333,20 @@ model TrainerBlockedSlot {
 }
 
 model Appointment {
-  id            String            @id @default(uuid()) @db.Uuid
-  memberId      String            @map("member_id") @db.Uuid
+  id            String            @id @default(uuid()) @db.Char(36)
+  memberId      String            @map("member_id") @db.Char(36)
   member        Profile           @relation("MemberAppointments", fields: [memberId], references: [id], onDelete: Cascade)
-  trainerId     String            @map("trainer_id") @db.Uuid
+  trainerId     String            @map("trainer_id") @db.Char(36)
   trainer       Trainer           @relation(fields: [trainerId], references: [id])
   startsAt      DateTime          @map("starts_at")
   endsAt        DateTime          @map("ends_at")
   status        AppointmentStatus
   purpose       String            @default("Training session")
-  notes         String?
+  notes         String?           @db.Text
   memberGoal    String            @default("Maintenance") @map("member_goal")
   holdExpiresAt DateTime?         @map("hold_expires_at")
   cancelledAt   DateTime?         @map("cancelled_at")
-  cancelReason  String?           @map("cancel_reason")
+  cancelReason  String?           @map("cancel_reason") @db.Text
   cancelledBy   CancelledBy?      @map("cancelled_by")
   completedAt   DateTime?         @map("completed_at")
   createdAt     DateTime          @default(now()) @map("created_at")
@@ -362,20 +361,20 @@ model Appointment {
 }
 
 model Payment {
-  id           String        @id @default(uuid()) @db.Uuid
-  appointmentId String       @unique @map("appointment_id") @db.Uuid
+  id           String        @id @default(uuid()) @db.Char(36)
+  appointmentId String       @unique @map("appointment_id") @db.Char(36)
   appointment  Appointment   @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
-  memberId     String        @map("member_id") @db.Uuid
+  memberId     String        @map("member_id") @db.Char(36)
   member       Profile       @relation(fields: [memberId], references: [id], onDelete: Cascade)
   amountPhp    Decimal       @map("amount_php") @db.Decimal(10, 2)
   status            PaymentStatus
-  reference         String?
-  proofStoragePath  String?       @map("proof_storage_path")
-  proofSha256       String?       @map("proof_sha256")
+  reference         String?       @db.VarChar(80)
+  proofStoragePath  String?       @map("proof_storage_path") @db.Text
+  proofSha256       String?       @map("proof_sha256") @db.VarChar(128)
   verifiedAt   DateTime?     @map("verified_at")
-  verifiedById String?       @map("verified_by_id") @db.Uuid
+  verifiedById String?       @map("verified_by_id") @db.Char(36)
   rejectedAt   DateTime?     @map("rejected_at")
-  rejectReason String?       @map("reject_reason")
+  rejectReason String?       @map("reject_reason") @db.Text
   createdAt    DateTime      @default(now()) @map("created_at")
   updatedAt    DateTime      @updatedAt @map("updated_at")
 
@@ -386,13 +385,13 @@ model Payment {
 }
 
 model MayaCheckout {
-  id               String             @id @default(uuid()) @db.Uuid
+  id               String             @id @default(uuid()) @db.Char(36)
   purpose          MayaPurpose
-  memberId         String             @map("member_id") @db.Uuid
+  memberId         String             @map("member_id") @db.Char(36)
   member           Profile            @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  membershipId     String?            @map("membership_id") @db.Uuid
+  membershipId     String?            @map("membership_id") @db.Char(36)
   membership       Membership?        @relation(fields: [membershipId], references: [id], onDelete: Cascade)
-  paymentId        String?            @map("payment_id") @db.Uuid
+  paymentId        String?            @map("payment_id") @db.Char(36)
   payment          Payment?           @relation(fields: [paymentId], references: [id], onDelete: Cascade)
   checkoutId       String             @unique @map("checkout_id")
   requestReference String             @unique @map("request_reference")
@@ -409,16 +408,16 @@ model MayaCheckout {
 }
 
 model Refund {
-  id           String           @id @default(uuid()) @db.Uuid
-  paymentId    String?          @unique @map("payment_id") @db.Uuid
+  id           String           @id @default(uuid()) @db.Char(36)
+  paymentId    String?          @unique @map("payment_id") @db.Char(36)
   payment      Payment?         @relation(fields: [paymentId], references: [id], onDelete: Cascade)
-  membershipId String?          @unique @map("membership_id") @db.Uuid
+  membershipId String?          @unique @map("membership_id") @db.Char(36)
   membership   Membership?      @relation(fields: [membershipId], references: [id], onDelete: Cascade)
   amountPhp    Decimal          @map("amount_php") @db.Decimal(10, 2)
-  reason       String
+  reason       String           @db.Text
   status       RefundStatus     @default(queued)
   sentAt       DateTime?        @map("sent_at")
-  sentById     String?          @map("sent_by_id") @db.Uuid
+  sentById     String?          @map("sent_by_id") @db.Char(36)
   createdAt    DateTime         @default(now()) @map("created_at")
   updatedAt    DateTime         @updatedAt @map("updated_at")
 
@@ -426,18 +425,18 @@ model Refund {
 }
 
 model RefundRequest {
-  id             String              @id @default(uuid()) @db.Uuid
-  memberId       String              @map("member_id") @db.Uuid
+  id             String              @id @default(uuid()) @db.Char(36)
+  memberId       String              @map("member_id") @db.Char(36)
   member         Profile             @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  membershipId   String              @map("membership_id") @db.Uuid
+  membershipId   String              @map("membership_id") @db.Char(36)
   membership     Membership          @relation(fields: [membershipId], references: [id], onDelete: Cascade)
   amountPhp      Decimal             @map("amount_php") @db.Decimal(10, 2)
-  reason         String
-  accountDetails String              @map("account_details")
+  reason         String              @db.Text
+  accountDetails String              @map("account_details") @db.Text
   status         RefundRequestStatus @default(pending)
-  denyNote       String?             @map("deny_note")
+  denyNote       String?             @map("deny_note") @db.Text
   reviewedAt     DateTime?           @map("reviewed_at")
-  reviewedById   String?             @map("reviewed_by_id") @db.Uuid
+  reviewedById   String?             @map("reviewed_by_id") @db.Char(36)
   reviewedBy     Profile?            @relation("RefundRequestReviewer", fields: [reviewedById], references: [id])
   createdAt      DateTime            @default(now()) @map("created_at")
   updatedAt      DateTime            @updatedAt @map("updated_at")
@@ -449,18 +448,18 @@ model RefundRequest {
 }
 
 model CancellationRequest {
-  id                  String                      @id @default(uuid()) @db.Uuid
-  appointmentId       String                      @unique @map("appointment_id") @db.Uuid
+  id                  String                      @id @default(uuid()) @db.Char(36)
+  appointmentId       String                      @unique @map("appointment_id") @db.Char(36)
   appointment         Appointment                 @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
-  memberId            String                      @map("member_id") @db.Uuid
+  memberId            String                      @map("member_id") @db.Char(36)
   member              Profile                     @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  reason              String
+  reason              String                      @db.Text
   status              CancellationRequestStatus   @default(pending)
   trainerSharePercent Int                         @map("trainer_share_percent")
   refundAmountPhp     Decimal                     @map("refund_amount_php") @db.Decimal(10, 2)
   trainerSharePhp     Decimal                     @map("trainer_share_php") @db.Decimal(10, 2)
-  denyNote            String?                     @map("deny_note")
-  reviewedById        String?                     @map("reviewed_by_id") @db.Uuid
+  denyNote            String?                     @map("deny_note") @db.Text
+  reviewedById        String?                     @map("reviewed_by_id") @db.Char(36)
   reviewedBy          Profile?                    @relation("CancellationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   reviewedAt          DateTime?                   @map("reviewed_at")
   createdAt           DateTime                    @default(now()) @map("created_at")
@@ -473,8 +472,8 @@ model CancellationRequest {
 model PendingSignup {
   email     String   @id
   fullName  String   @map("full_name")
-  codeHash  String   @map("code_hash")
-  codeSalt  String   @default("") @map("code_salt")
+  codeHash  String   @map("code_hash") @db.VarChar(255)
+  codeSalt  String   @default("") @map("code_salt") @db.VarChar(255)
   verifier  String   @default("scrypt")
   expiresAt DateTime @map("expires_at")
   attempts  Int      @default(0)
@@ -486,16 +485,16 @@ model PendingSignup {
 
 model SiteSettings {
   id            String   @id @default("default")
-  heroTitle     String?  @map("hero_title")
-  heroSubtitle  String?  @map("hero_subtitle")
-  aboutText     String?  @map("about_text")
-  address       String?
+  heroTitle     String?  @map("hero_title") @db.Text
+  heroSubtitle  String?  @map("hero_subtitle") @db.Text
+  aboutText     String?  @map("about_text") @db.Text
+  address       String?  @db.Text
   phone         String?
   email         String?
-  openingHours  String?  @map("opening_hours")
-  facebookUrl   String?  @map("facebook_url")
-  instagramUrl  String?  @map("instagram_url")
-  mapUrl        String?  @map("map_url")
+  openingHours  String?  @map("opening_hours") @db.Text
+  facebookUrl   String?  @map("facebook_url") @db.Text
+  instagramUrl  String?  @map("instagram_url") @db.Text
+  mapUrl        String?  @map("map_url") @db.Text
   gymName       String?  @map("gym_name")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
@@ -503,12 +502,12 @@ model SiteSettings {
 }
 
 model UserStatusChange {
-  id          String   @id @default(uuid()) @db.Uuid
-  userId      String   @map("user_id") @db.Uuid
+  id          String   @id @default(uuid()) @db.Char(36)
+  userId      String   @map("user_id") @db.Char(36)
   user        Profile  @relation("StatusChangeSubject", fields: [userId], references: [id], onDelete: Cascade)
   oldActive   Boolean  @map("old_active")
   newActive   Boolean  @map("new_active")
-  changedById String?  @map("changed_by_id") @db.Uuid
+  changedById String?  @map("changed_by_id") @db.Char(36)
   changedBy   Profile? @relation("StatusChangeActor", fields: [changedById], references: [id], onDelete: SetNull)
   createdAt   DateTime @default(now()) @map("created_at")
 
@@ -517,12 +516,12 @@ model UserStatusChange {
 }
 
 model RoleChange {
-  id          String   @id @default(uuid()) @db.Uuid
-  userId      String   @map("user_id") @db.Uuid
+  id          String   @id @default(uuid()) @db.Char(36)
+  userId      String   @map("user_id") @db.Char(36)
   user        Profile  @relation("RoleChangeSubject", fields: [userId], references: [id], onDelete: Cascade)
   oldRole     Role     @map("old_role")
   newRole     Role     @map("new_role")
-  changedById String?  @map("changed_by_id") @db.Uuid
+  changedById String?  @map("changed_by_id") @db.Char(36)
   changedBy   Profile? @relation("RoleChangeActor", fields: [changedById], references: [id], onDelete: SetNull)
   createdAt   DateTime @default(now()) @map("created_at")
 
@@ -531,17 +530,17 @@ model RoleChange {
 }
 
 model TrainerCertificate {
-  id              String            @id @default(uuid()) @db.Uuid
-  trainerId       String            @map("trainer_id") @db.Uuid
+  id              String            @id @default(uuid()) @db.Char(36)
+  trainerId       String            @map("trainer_id") @db.Char(36)
   trainer         Trainer           @relation(fields: [trainerId], references: [id], onDelete: Cascade)
   title           String
   issuer          String
   issuedOn        DateTime          @map("issued_on") @db.Date
-  fileStoragePath String            @map("file_storage_path")
+  fileStoragePath String            @map("file_storage_path") @db.Text
   status          CertificateStatus @default(pending)
-  rejectReason    String?           @map("reject_reason")
+  rejectReason    String?           @map("reject_reason") @db.Text
   showOnWebsite   Boolean           @default(false) @map("show_on_website")
-  reviewedById    String?           @map("reviewed_by_id") @db.Uuid
+  reviewedById    String?           @map("reviewed_by_id") @db.Char(36)
   reviewedBy      Profile?          @relation("CertificateReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   reviewedAt      DateTime?         @map("reviewed_at")
   createdAt       DateTime          @default(now()) @map("created_at")
@@ -552,17 +551,17 @@ model TrainerCertificate {
 }
 
 model Attendance {
-  id                 String           @id @default(uuid()) @db.Uuid
-  memberId           String           @map("member_id") @db.Uuid
+  id                 String           @id @default(uuid()) @db.Char(36)
+  memberId           String           @map("member_id") @db.Char(36)
   member             Profile          @relation("AttendanceMember", fields: [memberId], references: [id], onDelete: Cascade)
   checkedInAt        DateTime         @default(now()) @map("checked_in_at")
   localDate          DateTime         @map("local_date") @db.Date
   method             AttendanceMethod
-  scannedById        String?          @map("scanned_by_id") @db.Uuid
+  scannedById        String?          @map("scanned_by_id") @db.Char(36)
   scannedBy          Profile?         @relation("AttendanceScanner", fields: [scannedById], references: [id], onDelete: Restrict)
-  kioskDeviceId      String?          @map("kiosk_device_id") @db.Uuid
+  kioskDeviceId      String?          @map("kiosk_device_id") @db.Char(36)
   kioskDevice        FrontDeskDevice? @relation(fields: [kioskDeviceId], references: [id], onDelete: SetNull)
-  membershipId       String?          @map("membership_id") @db.Uuid
+  membershipId       String?          @map("membership_id") @db.Char(36)
   membership         Membership?      @relation(fields: [membershipId], references: [id], onDelete: SetNull)
   membershipStatus   String           @map("membership_status")
   createdAt          DateTime         @default(now()) @map("created_at")
@@ -574,10 +573,10 @@ model Attendance {
 }
 
 model FrontDeskDevice {
-  id          String    @id @default(uuid()) @db.Uuid
-  tokenHash   String    @unique @map("token_hash")
+  id          String    @id @default(uuid()) @db.Char(36)
+  tokenHash   String    @unique @map("token_hash") @db.VarChar(128)
   label       String    @default("Front desk")
-  createdById String?   @map("created_by_id") @db.Uuid
+  createdById String?   @map("created_by_id") @db.Char(36)
   createdBy   Profile?  @relation("FrontDeskAuthor", fields: [createdById], references: [id], onDelete: SetNull)
   createdAt   DateTime  @default(now()) @map("created_at")
   lastUsedAt  DateTime? @map("last_used_at")
@@ -588,12 +587,12 @@ model FrontDeskDevice {
 }
 
 model Message {
-  id          String    @id @default(uuid()) @db.Uuid
-  senderId    String    @map("sender_id") @db.Uuid
+  id          String    @id @default(uuid()) @db.Char(36)
+  senderId    String    @map("sender_id") @db.Char(36)
   sender      Profile   @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
-  recipientId String    @map("recipient_id") @db.Uuid
+  recipientId String    @map("recipient_id") @db.Char(36)
   recipient   Profile   @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
-  body        String
+  body        String    @db.Text
   createdAt   DateTime  @default(now()) @map("created_at")
   readAt      DateTime? @map("read_at")
 
@@ -603,11 +602,11 @@ model Message {
 }
 
 model AttendanceDeletion {
-  id           String   @id @default(uuid()) @db.Uuid
-  attendanceId String   @map("attendance_id") @db.Uuid
-  deletedById  String?  @map("deleted_by_id") @db.Uuid
+  id           String   @id @default(uuid()) @db.Char(36)
+  attendanceId String   @map("attendance_id") @db.Char(36)
+  deletedById  String?  @map("deleted_by_id") @db.Char(36)
   deletedBy    Profile? @relation(fields: [deletedById], references: [id], onDelete: SetNull)
-  reason       String
+  reason       String   @db.Text
   createdAt    DateTime @default(now()) @map("created_at")
 
   @@index([createdAt])
@@ -615,15 +614,58 @@ model AttendanceDeletion {
 }
 
 model SiteImage {
-  id          String        @id @default(uuid()) @db.Uuid
+  id          String        @id @default(uuid()) @db.Char(36)
   kind        SiteImageKind
-  storagePath String        @map("storage_path")
-  altText     String        @map("alt_text")
-  caption     String?
+  storagePath String        @map("storage_path") @db.Text
+  altText     String        @map("alt_text") @db.VarChar(180)
+  caption     String?       @db.VarChar(300)
   sortOrder   Int           @default(0) @map("sort_order")
   isPublished Boolean       @default(true) @map("is_published")
   createdAt   DateTime      @default(now()) @map("created_at")
 
   @@index([kind, sortOrder])
   @@map("site_images")
+}
+
+model LoginAccount {
+  id               String    @id @db.Char(36)
+  email            String    @unique
+  passwordHash     String    @map("password_hash") @db.VarChar(255)
+  emailConfirmedAt     DateTime? @map("email_confirmed_at")
+  pendingEmail         String?   @map("pending_email") @db.VarChar(191)
+  emailChangeTokenHash String?   @unique @map("email_change_token_hash") @db.Char(64)
+  emailChangeExpiresAt DateTime? @map("email_change_expires_at")
+  sessionVersion       Int       @default(0) @map("session_version")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  refreshTokens    RefreshToken[]
+
+  @@map("login_accounts")
+}
+
+model RefreshToken {
+  id        String       @id @default(uuid()) @db.Char(36)
+  accountId String       @map("account_id") @db.Char(36)
+  account   LoginAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  tokenHash String       @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime     @map("expires_at")
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  @@index([accountId])
+  @@map("refresh_tokens")
+}
+
+model StoredFile {
+  id          String   @id @default(uuid()) @db.Char(36)
+  bucket      String   @db.VarChar(64)
+  path        String   @db.VarChar(512)
+  contentType String   @map("content_type") @db.VarChar(128)
+  byteLength  Int      @map("byte_length")
+  sha256      String   @db.Char(64)
+  bytes       Bytes    @db.LongBlob
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([bucket, path])
+  @@map("stored_files")
 }

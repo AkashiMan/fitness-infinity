@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { APP_GUARD } from "@nestjs/core";
 import { ScheduleModule } from "@nestjs/schedule";
+import { AuthController } from "./auth/auth.controller";
 import { AuthGuard } from "./auth/auth.guard";
 import { RolesGuard } from "./auth/roles.guard";
 import { BookingService } from "./booking/booking.service";
@@ -25,6 +26,7 @@ import { ReportsService } from "./reports/reports.service";
 import { ExportsService } from "./reports/exports.service";
 import { RoleChangeService } from "./roles/role-change.service";
 import { CronService } from "./cron.service";
+import { FilesController } from "./files.controller";
 import { HealthController } from "./health.controller";
 import { MayaController } from "./maya/maya.controller";
 import { MayaService } from "./maya/maya.service";
@@ -51,6 +53,8 @@ import { MayaService } from "./maya/maya.service";
     PublicSiteController,
     AdminSiteController,
     HealthController,
+    FilesController,
+    AuthController,
     MayaController,
   ],
   providers: [

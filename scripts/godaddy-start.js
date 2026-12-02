@@ -19,6 +19,7 @@ function run(command, args) {
 
 run("npx", ["prisma", "generate", "--schema", "prisma/schema.prisma"]);
 run("node", ["scripts/patch-prisma-client.js"]);
+run("node", ["scripts/copy-gym-to-mysql.mjs"]);
 
 const clientDir = path.join(process.cwd(), "node_modules", ".prisma", "client");
 const dest = path.join(process.cwd(), "dist", "generated");

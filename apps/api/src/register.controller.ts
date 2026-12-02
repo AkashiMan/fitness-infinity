@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Post, Req } from "@nestjs/common";
 import { IsEmail, IsOptional, IsString, Matches, MaxLength, MinLength } from "class-validator";
 import type { Request } from "express";
-import { createAdminClient } from "./supabase-admin";
+import { createMemberAccount } from "./auth/accounts";
 import { Public } from "./auth/auth.decorators";
 import { PrismaService } from "./prisma";
 import { assertLoginGone, issueSignupCode, scryptMatches, sha224Code } from "./signup-code";
@@ -136,46 +136,17 @@ export class RegisterController {
       await this.prisma.pendingSignup.deleteMany({ where: { email } });
       throw error;
     }
-    let admin;
-    try {
-      admin = createAdminClient();
-    } catch {
-      throw new BadRequestException("The account could not be created. Request a new code and try again.");
+    if (body.password.length > 72) {
+      throw new BadRequestException("Choose a stronger password. The code is still valid, so you can confirm again.");
     }
-    const created = await admin.auth.admin.createUser({
-      email,
-      password: body.password,
-      email_confirm: true,
-      user_metadata: { full_name: row.fullName },
-    });
-    if (created.error || !created.data.user) {
-      const message = created.error?.message || "";
-      throw new BadRequestException(
-        /already|registered|exists/i.test(message)
-          ? "An account with this email already exists. Sign in instead."
-          : /password/i.test(message)
-            ? "Choose a stronger password. The code is still valid, so you can confirm again."
-            : "The account could not be created. Request a new code and try again.",
-      );
-    }
-    const userId = created.data.user.id;
-    const profile = await this.prisma.profile.findUnique({ where: { id: userId } });
-    if (!profile) {
-      await this.prisma.profile.create({
-        data: { id: userId, email, role: "member", fullName: row.fullName },
-      });
-    }
-    await this.prisma.pendingSignup.deleteMany({ where: { email } });
+    await createMemberAccount(this.prisma, { email, password: body.password, fullName: row.fullName });
     return { ok: true };
   }
 
   private async ensureAvailable(email: string) {
     const profile = await this.prisma.profile.findUnique({ where: { email } });
     if (profile) throw new BadRequestException("An account with this email already exists. Sign in instead.");
-    const rows = await this.prisma.$queryRawUnsafe<Array<{ id: string }>>(
-      "SELECT id FROM auth.users WHERE lower(email) = $1 LIMIT 1",
-      email,
-    );
-    if (rows.length) throw new BadRequestException("An account with this email already exists. Sign in instead.");
+    const login = await this.prisma.loginAccount.findUnique({ where: { email } });
+    if (login) throw new BadRequestException("An account with this email already exists. Sign in instead.");
   }
 }

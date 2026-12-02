@@ -1,13 +1,14 @@
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "crypto";
+import { readFileSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import { BadRequestException } from "@nestjs/common";
-import { createClient, SupabaseClient } from "@supabase/supabase-js";
-import { createAdminClient } from "./supabase-admin";
 import { connect as netConnect, Socket } from "net";
 import { connect as tlsConnect, TLSSocket } from "tls";
 import { PrismaService } from "./prisma";
 
 const CODE_TTL_MS = 10 * 60 * 1000;
-let knownDigits: number | null = null;
+const sunkCodes = new Map<string, string>();
 
 export type IssuedCode = {
   hash: string;
@@ -37,115 +38,45 @@ function expiresAt() {
   return new Date(Date.now() + CODE_TTL_MS);
 }
 
-function randomPassword() {
-  return `Aa1${randomBytes(24).toString("base64url")}`;
+export function sinkFile() {
+  return process.env.SIGNUP_SINK_FILE || join(tmpdir(), "fi-signup-sink.json");
 }
 
-function cleanMailError(message?: string) {
-  const text = message || "";
-  if (/invalid/i.test(text)) return "Enter a valid email address. The account was not created.";
-  if (/not authorized|rate limit|too many|over_email_send_rate_limit/i.test(text)) {
-    return "This email cannot receive the confirmation code right now. The account was not created.";
+export function rememberSink(kind: string, email: string, secret: string) {
+  if (process.env.SIGNUP_CODE_SINK !== "memory") return;
+  const file = sinkFile();
+  let data: Record<string, string> = {};
+  try {
+    data = JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
+  } catch {
+    data = {};
   }
-  return "The confirmation email could not be sent, so the account was not created.";
+  data[`${kind}:${email.toLowerCase()}`] = secret;
+  writeFileSync(file, JSON.stringify(data));
 }
 
-async function removeLogin(prisma: PrismaService, userId: string) {
-  await prisma.profile.deleteMany({ where: { id: userId } });
-  const admin = createAdminClient();
-  const { error } = await admin.auth.admin.deleteUser(userId);
-  if (error && !/not found/i.test(error.message || "")) {
-    throw new BadRequestException("The confirmation email could not be sent, so the account was not created.");
-  }
+export function readSunkSignupCode(email: string) {
+  return sunkCodes.get(email.toLowerCase()) || "";
 }
 
 export async function assertLoginGone(prisma: PrismaService, email: string) {
-  const rows = await prisma.$queryRawUnsafe<Array<{ auth_n: number; profile_n: number }>>(
-    `SELECT (SELECT count(*)::int FROM auth.users WHERE lower(email) = $1) AS auth_n,
-            (SELECT count(*)::int FROM public.profiles WHERE lower(email) = $1) AS profile_n`,
-    email,
-  );
-  const authCount = Number(rows[0]?.auth_n ?? 0);
-  const profileCount = Number(rows[0]?.profile_n ?? 0);
-  if (authCount > 0 || profileCount > 0) {
+  const normalized = email.trim().toLowerCase();
+  const profileCount = await prisma.profile.count({ where: { email: normalized } });
+  const loginCount = await prisma.loginAccount.count({ where: { email: normalized } });
+  if (loginCount > 0 || profileCount > 0) {
     throw new BadRequestException("The confirmation email could not be sent, so the account was not created.");
   }
 }
 
-async function otpDigits(admin: SupabaseClient, prisma: PrismaService, email: string) {
-  if (knownDigits) return knownDigits;
-  const link = await admin.auth.admin.generateLink({
-    type: "signup",
-    email,
-    password: randomPassword(),
-  });
-  const userId = link.data.user?.id || "";
-  try {
-    const length = link.data.properties?.email_otp?.length || 0;
-    if (link.error || length < 6) throw new BadRequestException(cleanMailError(link.error?.message));
-    knownDigits = length;
-    return length;
-  } finally {
-    if (userId) await removeLogin(prisma, userId);
-  }
-}
-
-async function readReauthHash(prisma: PrismaService, userId: string) {
-  const userRows = await prisma.$queryRawUnsafe<Array<{ token: string | null }>>(
-    "SELECT reauthentication_token AS token FROM auth.users WHERE id = $1::uuid",
-    userId,
-  );
-  if (userRows[0]?.token) return userRows[0].token;
-  const tokenRows = await prisma.$queryRawUnsafe<Array<{ token: string }>>(
-    "SELECT token_hash AS token FROM auth.one_time_tokens WHERE user_id = $1::uuid ORDER BY created_at DESC LIMIT 1",
-    userId,
-  );
-  return tokenRows[0]?.token || "";
-}
-
-async function issueViaSupabase(prisma: PrismaService, email: string): Promise<IssuedCode> {
-  const url = process.env.SUPABASE_URL || "";
-  const publishable = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || "";
-  if (!url || !publishable) {
-    throw new BadRequestException("The confirmation email could not be sent, so the account was not created.");
-  }
-  const admin = createAdminClient();
-  const digits = await otpDigits(admin, prisma, email);
-  const password = randomPassword();
-  const created = await admin.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-  });
-  const userId = created.data.user?.id || "";
-  if (created.error || !userId) throw new BadRequestException(cleanMailError(created.error?.message));
-  try {
-    const client = createClient(url, publishable, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const signed = await client.auth.signInWithPassword({ email, password });
-    if (signed.error) throw new BadRequestException(cleanMailError(signed.error.message));
-    const sent = await client.auth.reauthenticate();
-    if (sent.error) throw new BadRequestException(cleanMailError(sent.error.message));
-    const hash = await readReauthHash(prisma, userId);
-    if (!hash) throw new BadRequestException("The confirmation email could not be sent, so the account was not created.");
-    return { hash, salt: "", verifier: "sha224", digits, expiresAt: expiresAt() };
-  } finally {
-    await removeLogin(prisma, userId);
-  }
-}
-
-function smtpMessage(from: string, to: string, code: string) {
+function smtpMessage(from: string, to: string, subject: string, body: string) {
   const lines = [
     `From: Fitness Infinity <${from}>`,
     `To: ${to}`,
-    `Subject: Your Fitness Infinity code is ${code}`,
+    `Subject: ${subject}`,
     "MIME-Version: 1.0",
     "Content-Type: text/plain; charset=utf-8",
     "",
-    `Your Fitness Infinity confirmation code is ${code}.`,
-    "",
-    "It expires in 10 minutes. Enter it on the registration page to create your account.",
+    body,
     "",
   ];
   return `${lines.join("\r\n").replace(/^\./gm, "..")}\r\n.\r\n`;
@@ -195,7 +126,7 @@ async function smtpCommand(reader: ReturnType<typeof readSmtp>, text: string, ok
   await smtpExpect(reader, ok);
 }
 
-async function sendSmtp(to: string, code: string) {
+async function sendSmtp(to: string, subject: string, body: string) {
   const host = process.env.SMTP_HOST || "";
   const user = process.env.SMTP_USER || "";
   const pass = process.env.SMTP_PASS || "";
@@ -231,7 +162,7 @@ async function sendSmtp(to: string, code: string) {
     await smtpCommand(reader, `MAIL FROM:<${from}>`, 250);
     await smtpCommand(reader, `RCPT TO:<${to}>`, 250);
     await smtpCommand(reader, "DATA", 354);
-    socket.write(smtpMessage(from, to, code));
+    socket.write(smtpMessage(from, to, subject, body));
     const accepted = await reader.next();
     if (!accepted.startsWith("250")) throw new Error("smtp");
     socket.write("QUIT\r\n");
@@ -245,9 +176,33 @@ async function sendSmtp(to: string, code: string) {
 export async function issueSignupCode(prisma: PrismaService, email: string): Promise<IssuedCode> {
   if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
     const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
-    await sendSmtp(email, code);
+    await sendSmtp(
+      email,
+      `Your Fitness Infinity code is ${code}`,
+      `Your Fitness Infinity confirmation code is ${code}.\n\nIt expires in 10 minutes. Enter it on the registration page to create your account.`,
+    );
     const hashed = hashScrypt(code);
     return { hash: hashed.hash, salt: hashed.salt, verifier: "scrypt", digits: 6, expiresAt: expiresAt() };
   }
-  return issueViaSupabase(prisma, email);
+  if (process.env.SIGNUP_CODE_SINK === "memory") {
+    const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
+    sunkCodes.set(email.toLowerCase(), code);
+    rememberSink("signup", email, code);
+    const hashed = hashScrypt(code);
+    return { hash: hashed.hash, salt: hashed.salt, verifier: "scrypt", digits: 6, expiresAt: expiresAt() };
+  }
+  throw new BadRequestException("The confirmation email could not be sent, so the account was not created.");
+}
+
+export async function deliverTextEmail(to: string, subject: string, body: string) {
+  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+    try {
+      await sendSmtp(to, subject, body);
+    } catch {
+      throw new BadRequestException("The confirmation email could not be sent, so the email was not changed.");
+    }
+    return "smtp" as const;
+  }
+  if (process.env.SIGNUP_CODE_SINK === "memory") return "sink" as const;
+  throw new BadRequestException("The confirmation email could not be sent, so the email was not changed.");
 }

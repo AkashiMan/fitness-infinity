@@ -2,10 +2,9 @@ import { BadRequestException, Body, Controller, Get, Patch, Post, UnauthorizedEx
 import { FileInterceptor } from "@nestjs/platform-express";
 import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, Matches, MinLength } from "class-validator";
 import { memoryStorage } from "multer";
-import { createClient } from "@supabase/supabase-js";
+import { changeLoginEmail, changePassword } from "./auth/accounts";
 import { confirmPassword } from "./auth/confirm-password";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
-import { createAdminClient } from "./supabase-admin";
 import { AuthUser } from "./auth/auth.types";
 import { PrismaService } from "./prisma";
 import { StorageService } from "./storage";
@@ -121,27 +120,12 @@ export class MeController {
 
   @Patch("me/password")
   async password(@CurrentUser() user: AuthUser, @Body() body: PasswordDto) {
-    const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-    const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-    if (!url || !publishableKey) throw new UnauthorizedException("Auth is not configured");
-    const client = createClient(url, publishableKey);
-    const { error: signInError } = await client.auth.signInWithPassword({
-      email: user.email,
-      password: body.currentPassword,
-    });
-    if (signInError) throw new UnauthorizedException("Current password is incorrect");
-    const { error } = await client.auth.updateUser({ password: body.newPassword });
-    if (error) throw new UnauthorizedException(error.message);
-    return { ok: true };
+    return changePassword(this.prisma, user.id, body.currentPassword, body.newPassword);
   }
 
   @Patch("me/email")
   async changeEmail(@CurrentUser() user: AuthUser, @Body() body: EmailDto) {
-    await confirmPassword(user.email, body.currentPassword);
-    const email = body.email.trim().toLowerCase();
-    const admin = createAdminClient();
-    const { error } = await admin.auth.admin.updateUserById(user.id, { email });
-    if (error) throw new BadRequestException(error.message);
-    return { ok: true, message: "The new email must be confirmed." };
+    await confirmPassword(this.prisma, user.email, body.currentPassword);
+    return changeLoginEmail(this.prisma, user.id, body.email);
   }
 }

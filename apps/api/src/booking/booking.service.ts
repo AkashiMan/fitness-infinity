@@ -102,6 +102,11 @@ function rethrowBookingConflict(error: unknown): never {
   throw error;
 }
 
+async function lockTrainer(tx: { $queryRaw: PrismaService["$queryRaw"] }, trainerId: string) {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM trainers WHERE id = ${trainerId} FOR UPDATE`;
+  if (!rows.length) throw new ForbiddenException("Choose an active trainer before booking a session");
+}
+
 export function addMinutes(date: Date, minutes: number) {
   return new Date(date.getTime() + minutes * 60 * 1000);
 }
@@ -178,7 +183,17 @@ export class BookingService {
 
   async slotIsFree(trainerId: string, startsAt: Date, endsAt: Date, ignoreId?: string) {
     await this.expireStaleHolds();
-    const overlap = await this.prisma.appointment.findFirst({
+    await this.assertSlotOpen(this.prisma, trainerId, startsAt, endsAt, ignoreId);
+  }
+
+  private async assertSlotOpen(
+    db: Pick<PrismaService, "appointment" | "trainerAvailability">,
+    trainerId: string,
+    startsAt: Date,
+    endsAt: Date,
+    ignoreId?: string,
+  ) {
+    const overlap = await db.appointment.findFirst({
       where: {
         trainerId,
         id: ignoreId ? { not: ignoreId } : undefined,
@@ -189,12 +204,12 @@ export class BookingService {
     });
     if (overlap) throw new BadRequestException("That time slot is no longer available");
 
-    const blocked = await blockedSlots(this.prisma).findMany({
+    const blocked = await blockedSlots(db).findMany({
       where: { trainerId, startsAt: { gte: startsAt, lt: endsAt } },
     });
     if (blocked.length) throw new BadRequestException("That time slot is blocked");
 
-    const window = await this.prisma.trainerAvailability.findFirst({
+    const window = await db.trainerAvailability.findFirst({
       where: {
         trainerId,
         startsAt: { lte: startsAt },
@@ -355,29 +370,33 @@ export class BookingService {
     const holdExpiresAt = new Date(Date.now() + HOLD_MS);
 
     try {
-      return await this.prisma.$transaction((tx) => tx.appointment.create({
-        data: {
-          memberId,
-          trainerId,
-          startsAt,
-          endsAt,
-          purpose: purpose?.trim() || "Training session",
-          memberGoal: (member as { goal?: string }).goal || "Maintenance",
-          status: "awaiting_payment",
-          holdExpiresAt,
-          payment: {
-            create: {
-              memberId,
-              amountPhp: new Prisma.Decimal(settings.sessionFeePhp).mul(length),
-              status: "awaiting_payment",
+      return await this.prisma.$transaction(async (tx) => {
+        await lockTrainer(tx, trainerId);
+        await this.assertSlotOpen(tx, trainerId, startsAt, endsAt);
+        return tx.appointment.create({
+          data: {
+            memberId,
+            trainerId,
+            startsAt,
+            endsAt,
+            purpose: purpose?.trim() || "Training session",
+            memberGoal: (member as { goal?: string }).goal || "Maintenance",
+            status: "awaiting_payment",
+            holdExpiresAt,
+            payment: {
+              create: {
+                memberId,
+                amountPhp: new Prisma.Decimal(settings.sessionFeePhp).mul(length),
+                status: "awaiting_payment",
+              },
             },
           },
-        },
-        include: {
-          payment: true,
-          trainer: { include: { profile: true } },
-        },
-      }));
+          include: {
+            payment: true,
+            trainer: { include: { profile: true } },
+          },
+        });
+      });
     } catch (error) {
       rethrowBookingConflict(error);
     }
@@ -441,10 +460,14 @@ export class BookingService {
     const endsAt = addMinutes(startsAt, minutes);
     await this.slotIsFree(appt.trainerId, startsAt, endsAt, appt.id);
     try {
-      return await this.prisma.appointment.update({
-        where: { id: appointmentId },
-        data: { startsAt, endsAt },
-        include: { payment: true, trainer: { include: { profile: true } } },
+      return await this.prisma.$transaction(async (tx) => {
+        await lockTrainer(tx, appt.trainerId);
+        await this.assertSlotOpen(tx, appt.trainerId, startsAt, endsAt, appt.id);
+        return tx.appointment.update({
+          where: { id: appointmentId },
+          data: { startsAt, endsAt },
+          include: { payment: true, trainer: { include: { profile: true } } },
+        });
       });
     } catch (error) {
       rethrowBookingConflict(error);
