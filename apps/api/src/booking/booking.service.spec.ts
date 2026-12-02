@@ -164,7 +164,7 @@ describe("BookingService rules", () => {
       id: "a1",
       memberId: "m1",
       trainerId: "t1",
-      status: "paid",
+      status: "approved",
       startsAt: current,
       endsAt: new Date(current.getTime() + 60 * 60 * 1000),
     });
@@ -194,7 +194,7 @@ describe("BookingService rules", () => {
     prisma.appointment.findUnique.mockResolvedValue({
       id: "a1",
       memberId: "m1",
-      status: "paid",
+      status: "approved",
       startsAt,
       payment: { id: "p1", status: "verified", amountPhp: 500, refund: null },
     });
@@ -213,7 +213,7 @@ describe("BookingService rules", () => {
     prisma.appointment.findUnique.mockResolvedValue({
       id: "a1",
       memberId: "m1",
-      status: "paid",
+      status: "approved",
       startsAt,
       payment: { id: "p1", status: "verified", amountPhp: 500, refund: null },
     });
@@ -291,6 +291,51 @@ describe("BookingService rules", () => {
       { type: "body", metatype: CancelSessionDto },
     );
     expect(body).toEqual({ reason: "Family emergency", emergency: true });
+  });
+
+  it("keeps a waiting session from being moved or cancelled by the member", async () => {
+    const startsAt = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+    prisma.appointment.findUnique.mockResolvedValue({
+      id: "a1",
+      memberId: "m1",
+      trainerId: "t1",
+      status: "verifying",
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + 60 * 60 * 1000),
+      payment: { id: "p1", status: "verifying", amountPhp: 500, refund: null },
+    });
+    await expect(service.reschedule("m1", "a1", new Date(startsAt.getTime() + 24 * 60 * 60 * 1000))).rejects.toThrow(/waiting for trainer approval/i);
+    await expect(service.cancelByMember("m1", "a1", { reason: "Changed my mind" })).rejects.toThrow(/waiting for trainer approval/i);
+    expect(prisma.appointment.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses to complete a session before it ends", async () => {
+    prisma.trainer.findUnique.mockResolvedValue({ id: "t1" });
+    prisma.appointment.findUnique.mockResolvedValue({
+      id: "a1",
+      trainerId: "t1",
+      status: "approved",
+      endsAt: new Date(Date.now() + 60 * 60 * 1000),
+    });
+    await expect(service.complete("profile-1", "a1")).rejects.toThrow(/after it has ended/i);
+    expect(prisma.appointment.update).not.toHaveBeenCalled();
+  });
+
+  it("completes a session after it has ended", async () => {
+    prisma.trainer.findUnique.mockResolvedValue({ id: "t1" });
+    prisma.appointment.findUnique.mockResolvedValue({
+      id: "a1",
+      trainerId: "t1",
+      status: "approved",
+      endsAt: new Date(Date.now() - 1000),
+    });
+    prisma.appointment.update.mockResolvedValue({ id: "a1" });
+    await service.complete("profile-1", "a1");
+    expect(prisma.appointment.update).toHaveBeenCalledWith({
+      where: { id: "a1" },
+      data: expect.objectContaining({ status: "completed" }),
+      include: { payment: true, member: true },
+    });
   });
 
   it("queues a 25% refund on no-show after the session elapsed", async () => {
@@ -415,7 +460,7 @@ describe("BookingService rules", () => {
       id: "a1",
       memberId: "m1",
       trainerId: "t1",
-      status: "paid",
+      status: "approved",
       startsAt,
       endsAt,
     });

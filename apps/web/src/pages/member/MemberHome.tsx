@@ -3,7 +3,7 @@ import { Link, useOutletContext } from "react-router-dom";
 import { Me } from "../../App";
 import { api, php, readCache } from "../../lib/api";
 import { daysRemaining, formatDays, manilaLongDate } from "../../lib/days";
-import { fmt } from "../../lib/time";
+import { fmt, sessionStatusLabel } from "../../lib/time";
 import { EmptyState, PageHeader, QrImage, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, greeting, useConfirm } from "../../components/ui";
 
 export function MemberHome() {
@@ -109,7 +109,7 @@ export function MemberHome() {
               <div className="session-main">
                 <div className="session-head">
                   <strong>{fmt(next.startsAt)} – {fmt(next.endsAt, "h:mm a")}</strong>
-                  <StatusChip status={next.status} />
+                  <StatusChip status={sessionStatusLabel(next.status, next.startsAt)} />
                 </div>
                 <div className="muted">{next.trainer?.profile?.fullName || next.purpose || "Session"}</div>
               </div>

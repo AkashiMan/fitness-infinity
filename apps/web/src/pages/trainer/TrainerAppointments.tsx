@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, php, readCache } from "../../lib/api";
 import { pesoCents } from "../../lib/emergencyShare";
-import { fmt } from "../../lib/time";
+import { fmt, sessionStatusLabel } from "../../lib/time";
 import { EmptyState, Modal, PageHeader, SectionCard, SkeletonList, StatusChip } from "../../components/ui";
 
 export function TrainerAppointments() {
@@ -59,7 +59,7 @@ export function TrainerAppointments() {
                 <div className="session-main">
                   <div className="session-head">
                     <strong>{fmt(a.startsAt)} – {fmt(a.endsAt, "h:mm a")}</strong>
-                    <StatusChip status={a.status} />
+                    <StatusChip status={sessionStatusLabel(a.status, a.startsAt)} />
                   </div>
                   <div className="muted">{a.member.fullName || a.member.email} · {a.purpose} · goal {a.memberGoal}</div>
                   <div className="muted">Payment {a.payment?.status} · {php(a.payment?.amountPhp || 0)}</div>
@@ -84,11 +84,11 @@ export function TrainerAppointments() {
                 <button className="btn danger" type="button" disabled={!noteOk} onClick={() => act(`/trainer/appointments/${selected.id}/review`, false, note.trim())}>Reject session</button>
               </>
             ) : null}
+            {selected.status === "approved" && new Date(selected.endsAt) <= new Date() ? (
+              <button className="btn" type="button" onClick={() => act(`/trainer/appointments/${selected.id}/complete`)}>Complete</button>
+            ) : null}
             {selected.status === "approved" ? (
-              <>
-                <button className="btn" type="button" onClick={() => act(`/trainer/appointments/${selected.id}/complete`)}>Complete</button>
-                <button className="btn secondary" type="button" onClick={() => act(`/trainer/appointments/${selected.id}/no-show`)}>Mark no-show</button>
-              </>
+              <button className="btn secondary" type="button" onClick={() => act(`/trainer/appointments/${selected.id}/no-show`)}>Mark no-show</button>
             ) : null}
             {!["completed", "cancelled", "expired", "no_show", "verifying"].includes(selected.status) ? (
               <button className="btn danger" type="button" onClick={() => act(`/trainer/appointments/${selected.id}/cancel`)}>Cancel session</button>
@@ -106,7 +106,7 @@ export function TrainerAppointments() {
                 <strong>{selected.member.fullName || selected.member.email}</strong>
                 <p className="muted">{fmt(selected.startsAt)} – {fmt(selected.endsAt, "h:mm a")}</p>
               </div>
-              <StatusChip status={selected.status} />
+              <StatusChip status={sessionStatusLabel(selected.status, selected.startsAt)} />
             </div>
             <p>{selected.purpose}</p>
             <p className="muted">Goal {selected.memberGoal}</p>
