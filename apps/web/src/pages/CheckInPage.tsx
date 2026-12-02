@@ -34,9 +34,20 @@ export function CheckInPage({ me }: { me: Me | null }) {
   const [result, setResult] = useState<Result | null>(null);
   const [deskToken, setDeskToken] = useState(() => localStorage.getItem(DESK_KEY) || "");
   const [authError, setAuthError] = useState("");
+  const [memberAccess, setMemberAccess] = useState<"unknown" | "allowed" | "denied">(me?.role === "member" ? "unknown" : "denied");
   const deskRef = useRef(deskToken);
   deskRef.current = deskToken;
+  const memberAccessRef = useRef(memberAccess);
+  memberAccessRef.current = memberAccess;
   const staff = me?.role === "admin" || me?.role === "super_admin";
+  const memberScan = memberAccess === "allowed";
+
+  useEffect(() => {
+    if (me?.role !== "member") return;
+    api<{ allowed: boolean }>("/member/attendance/scan-access")
+      .then((row) => setMemberAccess(row.allowed ? "allowed" : "denied"))
+      .catch(() => setMemberAccess("denied"));
+  }, [me?.role]);
 
   useEffect(() => () => {
     generation.current += 1;
@@ -93,10 +104,12 @@ export function CheckInPage({ me }: { me: Me | null }) {
 
   async function submitToken(token: string) {
     try {
-      const row = await api<Result>("/public/check-in", { method: "POST", body: JSON.stringify({ token, deskToken: deskRef.current }) });
+      const row = memberAccessRef.current === "allowed"
+        ? await api<Result>("/member/attendance/scan", { method: "POST", body: JSON.stringify({ token }) })
+        : await api<Result>("/public/check-in", { method: "POST", body: JSON.stringify({ token, deskToken: deskRef.current }) });
       setResult(row);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 403) {
+      if (error instanceof ApiError && error.status === 403 && memberAccessRef.current !== "allowed") {
         localStorage.removeItem(DESK_KEY);
         setAuthError(error.message || "This device is no longer authorized. Please contact the administrator.");
         setDeskToken("");
@@ -150,8 +163,9 @@ export function CheckInPage({ me }: { me: Me | null }) {
   return (
     <SiteChrome me={me}>
       <main id="content" className="page-shell">
-        <PageHeader title="Check-in" description="An authorized front-desk device can scan a member QR. The code expires after one minute." />
-        {!deskToken ? (
+        <PageHeader title="Check-in" description={memberScan ? "Scan a member QR. The code expires after one minute." : "An authorized front-desk device can scan a member QR. The code expires after one minute."} />
+        {memberAccess === "unknown" ? <p className="note">Checking membership.</p> : null}
+        {memberAccess !== "unknown" && !deskToken && !memberScan ? (
           <SectionCard title="This device is not authorized">
             <p>An ordinary visit cannot record attendance. A gym admin authorizes the front-desk device once, and that browser keeps the permission after they sign out.</p>
             {staff ? <button className="btn" type="button" onClick={() => {
@@ -166,7 +180,7 @@ export function CheckInPage({ me }: { me: Me | null }) {
             {authError ? <p className="flash">{authError}</p> : null}
           </SectionCard>
         ) : null}
-        {deskToken ? <SectionCard title="Camera">
+        {deskToken || memberScan ? <SectionCard title="Camera">
           <div className="scan-stage">
             <video ref={videoRef} className="scan-video" playsInline muted />
             <canvas ref={canvasRef} hidden />
@@ -199,7 +213,7 @@ export function CheckInPage({ me }: { me: Me | null }) {
               {result.time ? <p>{result.time}</p> : null}
             </div>
           )}
-          <button className="btn secondary" type="button" onClick={() => { localStorage.removeItem(DESK_KEY); setDeskToken(""); stopCamera(); }}>Forget this device</button>
+          {deskToken ? <button className="btn secondary" type="button" onClick={() => { localStorage.removeItem(DESK_KEY); setDeskToken(""); stopCamera(); }}>Forget this device</button> : null}
         </SectionCard> : null}
       </main>
     </SiteChrome>
