@@ -248,6 +248,63 @@ export function AdminReports() {
           <Bars rows={report.trainerSessions.map((row) => ({ label: row.trainerName, value: row.count }))} />
         )}
       </SectionCard>
+      <Exports />
     </div>
+  );
+}
+
+const EXPORTS = [
+  { kind: "members", title: "Members", text: "Registration date, contact, and the latest membership.", dated: true, excel: true },
+  { kind: "trainers", title: "Trainers", text: "Specialty, contact number, and whether the account is active.", dated: false, excel: false },
+  { kind: "appointments", title: "Appointments", text: "Booking, member, trainer, time, and status.", dated: true, excel: false },
+  { kind: "attendance", title: "Attendance", text: "Check-in time, method, and the membership snapshot stored at check-in.", dated: true, excel: false },
+  { kind: "plans", title: "Plans", text: "Price, duration, and whether the plan is active.", dated: false, excel: false },
+] as const;
+
+function Exports() {
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [ranges, setRanges] = useState<Record<string, { from: string; to: string }>>({});
+  const notify = useToast();
+  useEffect(() => {
+    Promise.all(EXPORTS.map(async (card) => {
+      const row = await api<{ count: number }>(`/admin/exports/${card.kind}`);
+      return [card.kind, row.count] as const;
+    })).then((rows) => setCounts(Object.fromEntries(rows))).catch(() => undefined);
+  }, []);
+  function query(kind: string) {
+    const range = ranges[kind];
+    if (!range?.from && !range?.to) return "";
+    const params = new URLSearchParams();
+    if (range.from) params.set("from", range.from);
+    if (range.to) params.set("to", range.to);
+    return `?${params.toString()}`;
+  }
+  async function refresh(kind: string) {
+    const row = await api<{ count: number }>(`/admin/exports/${kind}${query(kind)}`);
+    setCounts((current) => ({ ...current, [kind]: row.count }));
+  }
+  return (
+    <SectionCard title="Exports">
+      <div className="section-grid two">
+        {EXPORTS.map((card) => (
+          <article className="panel" key={card.kind}>
+            <h3>{card.title}</h3>
+            <p className="muted">{card.text}</p>
+            <p>{counts[card.kind] ?? "—"} {counts[card.kind] === 1 ? "row" : "rows"}</p>
+            {card.dated ? (
+              <div className="field-grid">
+                <label className="field"><span>From</span><input type="date" value={ranges[card.kind]?.from || ""} onChange={(event) => setRanges({ ...ranges, [card.kind]: { from: event.target.value, to: ranges[card.kind]?.to || "" } })} /></label>
+                <label className="field"><span>To</span><input type="date" value={ranges[card.kind]?.to || ""} onChange={(event) => setRanges({ ...ranges, [card.kind]: { from: ranges[card.kind]?.from || "", to: event.target.value } })} /></label>
+              </div>
+            ) : null}
+            <div className="row">
+              {card.dated ? <button className="btn secondary" type="button" onClick={() => refresh(card.kind).catch((error) => notify(error instanceof Error ? error.message : "Could not count rows", "error"))}>Update count</button> : null}
+              <button className="btn secondary" type="button" onClick={() => download(`/admin/exports/${card.kind}/file${query(card.kind)}`).then((count) => notify(`Downloaded ${count} rows.`)).catch((error) => notify(error instanceof Error ? error.message : "The file could not be downloaded.", "error"))}>Download CSV</button>
+              {card.excel ? <button className="btn secondary" type="button" onClick={() => download(`/admin/exports/${card.kind}/file${query(card.kind)}${query(card.kind) ? "&" : "?"}format=xlsx`).then((count) => notify(`Downloaded ${count} rows.`)).catch((error) => notify(error instanceof Error ? error.message : "The file could not be downloaded.", "error"))}>Download Excel</button> : null}
+            </div>
+          </article>
+        ))}
+      </div>
+    </SectionCard>
   );
 }

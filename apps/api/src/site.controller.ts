@@ -24,7 +24,7 @@ import type { Request, Response } from "express";
 import { SiteImageKind } from "@prisma/client";
 import { Public, Roles } from "./auth/auth.decorators";
 import { toPublicTrainer } from "./certificates/certificates.rules";
-import { PrismaService } from "./prisma";
+import { PrismaService, textList } from "./prisma";
 import { StorageService } from "./storage";
 
 const WINDOW_MS = 60 * 1000;
@@ -57,6 +57,7 @@ type PublicSite = {
     facebookUrl: string | null;
     instagramUrl: string | null;
     mapUrl: string | null;
+    gymName: string | null;
   };
   images: PublicImage[];
   plans: { name: string; description: string; benefits: string[]; durationDays: number; pricePhp: number }[];
@@ -130,8 +131,15 @@ class SiteTextDto {
   @IsOptional() @ValidateIf((_, value) => filled(value)) @IsString() @MaxLength(80) paymentAccountName?: string;
 }
 
+class GymInfoDto {
+  @IsOptional() @IsString() @MaxLength(80) gymName?: string;
+  @IsOptional() @IsString() @MaxLength(300) address?: string;
+  @IsOptional() @IsString() phone?: string;
+  @IsOptional() @IsString() email?: string;
+}
+
 class SiteImageDto {
-  @IsIn(["hero", "gallery", "login"]) kind!: SiteImageKind;
+  @IsIn(["hero", "gallery", "login", "logo"]) kind!: SiteImageKind;
   @IsString() @MinLength(1) @MaxLength(180) altText!: string;
   @IsOptional() @IsString() @MaxLength(300) caption?: string;
 }
@@ -181,7 +189,7 @@ export class PublicSiteController {
         select: { name: true, description: true, benefits: true, durationDays: true, pricePhp: true },
       }),
       this.prisma.trainer.findMany({
-        where: { isActive: true, showOnWebsite: true },
+        where: { isActive: true, showOnWebsite: true, profile: { isActive: true } },
         orderBy: { createdAt: "asc" },
         select: {
           specialization: true,
@@ -208,6 +216,7 @@ export class PublicSiteController {
         facebookUrl: settings?.facebookUrl ?? null,
         instagramUrl: settings?.instagramUrl ?? null,
         mapUrl: settings?.mapUrl ?? null,
+        gymName: settings?.gymName ?? null,
       },
       images: images.flatMap((image) => {
         const url = this.storage.sitePublicUrl(image.storagePath);
@@ -217,7 +226,7 @@ export class PublicSiteController {
       plans: plans.map((plan) => ({
         name: plan.name,
         description: plan.description,
-        benefits: plan.benefits,
+        benefits: textList(plan.benefits),
         durationDays: plan.durationDays,
         pricePhp: Number(plan.pricePhp),
       })),
@@ -293,6 +302,31 @@ export class AdminSiteController {
     return settings;
   }
 
+  @Patch("gym")
+  async gym(@Body() body: GymInfoDto) {
+    const phone = plain(body.phone, 20);
+    if (phone && !/^\+?[0-9][0-9().\-\s]{6,18}$/.test(phone)) {
+      throw new BadRequestException("Enter a valid phone number.");
+    }
+    const email = plain(body.email, 200)?.toLowerCase() ?? null;
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new BadRequestException("Enter a valid email.");
+    }
+    const data = {
+      gymName: plain(body.gymName, 80),
+      address: plain(body.address, 300),
+      phone,
+      email,
+    };
+    const settings = await this.prisma.siteSettings.upsert({
+      where: { id: "default" },
+      create: { id: "default", ...data },
+      update: data,
+    });
+    clearSiteCache();
+    return settings;
+  }
+
   @Post("images")
   @UseFilters(UploadSizeFilter)
   @UseInterceptors(FileInterceptor("file", { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
@@ -303,7 +337,7 @@ export class AdminSiteController {
     const uploaded = await this.storage.uploadSiteImage(file);
     try {
       const saved = await this.prisma.$transaction(async (tx) => {
-        await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(814190)");
+        await tx.$queryRaw`SELECT id FROM gym_settings WHERE id = 'default' FOR UPDATE`;
         if (body.kind === "gallery") {
           const count = await tx.siteImage.count({ where: { kind: "gallery" } });
           if (count >= 8) throw new BadRequestException("The gallery already has 8 images.");

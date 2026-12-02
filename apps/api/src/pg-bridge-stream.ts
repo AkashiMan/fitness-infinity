@@ -1,7 +1,10 @@
 import crypto from "node:crypto";
+import http from "node:http";
 import https from "node:https";
 import type { Socket } from "node:net";
 import { Duplex } from "node:stream";
+
+const HANDSHAKE_MS = 10_000;
 
 export function pgBridgeStream(bridgeUrl: string, secret: string) {
   return () => new PgBridgeSocket(bridgeUrl, secret);
@@ -9,7 +12,9 @@ export function pgBridgeStream(bridgeUrl: string, secret: string) {
 
 class PgBridgeSocket extends Duplex {
   private raw: Socket | null = null;
+  private request: http.ClientRequest | null = null;
   private pending = Buffer.alloc(0);
+  private finished = false;
 
   constructor(
     private readonly bridgeUrl: string,
@@ -27,13 +32,19 @@ class PgBridgeSocket extends Duplex {
   }
 
   connect(_port?: number, _host?: string) {
+    if (this.finished) return this;
     const target = new URL(this.bridgeUrl);
-    target.searchParams.set("k", this.secret);
+    const secure = target.protocol === "https:" || target.protocol === "wss:";
+    if (!secure && target.protocol !== "http:" && target.protocol !== "ws:") {
+      this.fail(new Error("Database bridge address must use https or wss"));
+      return this;
+    }
+    const transport = secure ? https : http;
     const key = crypto.randomBytes(16).toString("base64");
-    const request = https.request({
-      protocol: target.protocol === "wss:" ? "https:" : target.protocol,
+    const request = transport.request({
+      protocol: secure ? "https:" : "http:",
       hostname: target.hostname,
-      port: target.port || 443,
+      port: target.port || (secure ? 443 : 80),
       path: `${target.pathname}${target.search}`,
       method: "GET",
       headers: {
@@ -44,19 +55,40 @@ class PgBridgeSocket extends Duplex {
         "X-Bridge-Secret": this.secret,
       },
     });
+    this.request = request;
+    const timer = setTimeout(() => {
+      this.fail(new Error("Database bridge timed out before it connected"));
+    }, HANDSHAKE_MS);
+    const stopTimer = () => clearTimeout(timer);
     request.once("upgrade", (_response, socket) => {
+      stopTimer();
+      if (this.finished) {
+        socket.destroy();
+        return;
+      }
       this.raw = socket;
       socket.on("data", (chunk: Buffer) => this.consume(chunk));
-      socket.on("error", (error) => this.emit("error", error));
-      socket.on("close", () => this.push(null));
+      socket.on("error", (error) => this.fail(error));
+      socket.on("close", () => this.fail(new Error("Database bridge closed")));
       this.emit("connect");
     });
     request.once("response", (response) => {
-      this.emit("error", new Error(`Database bridge refused the connection (${response.statusCode ?? 0})`));
+      stopTimer();
+      response.resume();
+      this.fail(new Error(`Database bridge refused the connection (${response.statusCode ?? 0})`));
     });
-    request.once("error", (error) => this.emit("error", error));
+    request.once("error", (error) => {
+      stopTimer();
+      this.fail(error);
+    });
     request.end();
     return this;
+  }
+
+  private fail(error: Error) {
+    if (this.finished) return;
+    this.finished = true;
+    this.destroy(error);
   }
 
   _read() {
@@ -72,7 +104,11 @@ class PgBridgeSocket extends Duplex {
   }
 
   _destroy(error: Error | null, callback: (error: Error | null) => void) {
+    this.finished = true;
+    this.request?.destroy();
+    this.request = null;
     this.raw?.destroy();
+    this.raw = null;
     callback(error);
   }
 
@@ -117,8 +153,7 @@ class PgBridgeSocket extends Duplex {
       return;
     }
     if (opcode === 8) {
-      this.push(null);
-      this.raw?.end();
+      this.fail(new Error("Database bridge closed"));
       return;
     }
     if (opcode === 9 && this.raw) {

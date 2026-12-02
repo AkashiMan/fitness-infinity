@@ -12,10 +12,11 @@ export type PublicSettings = {
   facebookUrl: string | null;
   instagramUrl: string | null;
   mapUrl: string | null;
+  gymName: string | null;
 };
 
 export type PublicImage = {
-  kind: "hero" | "gallery" | "login";
+  kind: "hero" | "gallery" | "login" | "logo";
   url: string;
   altText: string;
   caption: string | null;
@@ -52,6 +53,7 @@ export const siteNav = [
   { to: "/facilities", label: "Facilities", end: false },
   { to: "/membership", label: "Membership", end: false },
   { to: "/contact", label: "Contact", end: false },
+  { to: "/check-in", label: "Check-in", end: false },
 ] as const;
 
 export const blankSite: PublicSite = {
@@ -66,6 +68,7 @@ export const blankSite: PublicSite = {
     facebookUrl: null,
     instagramUrl: null,
     mapUrl: null,
+    gymName: null,
   },
   images: [],
   plans: [],

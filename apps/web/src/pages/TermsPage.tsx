@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Me } from "../App";
 import { SiteChrome } from "../components/SiteChrome";
 import { api, php } from "../lib/api";
+import { formatDays } from "../lib/days";
 
 type TermsData = {
   plans: { name: string; description: string; benefits: string[]; durationDays: number; pricePhp: number }[];
@@ -31,7 +32,7 @@ export function TermsPage({ me }: { me: Me | null }) {
               <ul>
                 {data.plans.map((plan) => (
                   <li key={plan.name}>
-                    {plan.name}: {php(plan.pricePhp)} for {plan.durationDays} days.
+                    {plan.name}: {php(plan.pricePhp)} for {formatDays(plan.durationDays)}.
                     {plan.description ? ` ${plan.description}` : ""}
                     {plan.benefits.length ? ` Includes ${plan.benefits.join(", ")}.` : ""}
                   </li>

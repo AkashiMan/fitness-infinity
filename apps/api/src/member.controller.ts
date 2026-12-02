@@ -11,6 +11,8 @@ import { CurrentUser, Roles } from "./auth/auth.decorators";
 import { AuthUser } from "./auth/auth.types";
 import { CancelSessionDto } from "./booking/cancellation";
 import { BookingService, earliestBookableAt, membershipStanding } from "./booking/booking.service";
+import { assertPlanPurchase } from "./format/plan-lock";
+import { assertFreshPayment, normalizeReference, proofSha256, duplicateMarks } from "./payments/proof";
 import { catalogFoods, memberFoodLogs, MemberFoodLog, PrismaService } from "./prisma";
 import { StorageService } from "./storage";
 
@@ -31,6 +33,11 @@ class RescheduleDto {
 
 class PurchaseDto {
   @IsString() planId!: string;
+  @IsString() reference!: string;
+}
+
+class ProofDto {
+  @IsString() reference!: string;
 }
 
 export const REFUND_REASONS = [
@@ -98,6 +105,16 @@ export class MemberController {
       memberships[0] ||
       null;
     const chosen = profile?.chosenTrainer;
+    const markedRefund = refundRequest
+      ? {
+          ...refundRequest,
+          ...(await duplicateMarks(this.prisma, {
+            reference: refundRequest.membership.reference,
+            proofSha256: refundRequest.membership.proofSha256,
+            membershipId: refundRequest.membershipId,
+          })),
+        }
+      : null;
     return {
       membership,
       announcements,
@@ -108,7 +125,7 @@ export class MemberController {
       qrUrl: this.storage.getPublicUrl(settings.qrStoragePath),
       canBook: bookingGate === "active",
       bookingGate,
-      refundRequest,
+      refundRequest: markedRefund,
       refundReasons: REFUND_REASONS,
       chosenTrainer: chosen
         ? {
@@ -184,42 +201,46 @@ export class MemberController {
     @Body() body: PurchaseDto,
   ) {
     if (!file) throw new BadRequestException("Payment proof is required");
+    const reference = normalizeReference(body.reference);
+    const hash = proofSha256(file.buffer);
     const plan = await this.prisma.membershipPlan.findFirst({
       where: { id: body.planId, isActive: true },
     });
     if (!plan) throw new BadRequestException("That package is not available");
-    const waiting = await this.prisma.membership.findFirst({
-      where: { memberId: user.id, status: "pending" },
+    const existing = await this.prisma.membership.findMany({
+      where: { memberId: user.id, status: { in: ["active", "pending"] } },
+      select: { status: true, startsAt: true, endsAt: true },
     });
-    if (waiting && (waiting.proofStoragePath || waiting.planId !== body.planId)) {
-      throw new BadRequestException("You already have a membership payment waiting for review");
-    }
+    assertPlanPurchase(existing);
     const uploaded = await this.storage.uploadProof(file);
-    if (waiting) {
-      return this.prisma.membership.update({
-        where: { id: waiting.id },
-        data: { reference: null, proofStoragePath: uploaded.path },
+    const now = new Date();
+    return this.prisma.$transaction(async (tx) => {
+      const again = await tx.membership.findMany({
+        where: { memberId: user.id, status: { in: ["active", "pending"] } },
+        select: { status: true, startsAt: true, endsAt: true },
+      });
+      assertPlanPurchase(again);
+      await assertFreshPayment(tx, { reference, proofSha256: hash });
+      return tx.membership.create({
+        data: {
+          memberId: user.id,
+          planId: plan.id,
+          startsAt: now,
+          endsAt: now,
+          status: "pending",
+          reference,
+          proofStoragePath: uploaded.path,
+          proofSha256: hash,
+        },
         include: { plan: true },
       });
-    }
-    const now = new Date();
-    return this.prisma.membership.create({
-      data: {
-        memberId: user.id,
-        planId: plan.id,
-        startsAt: now,
-        endsAt: now,
-        status: "pending",
-        proofStoragePath: uploaded.path,
-      },
-      include: { plan: true },
     });
   }
 
   @Get("trainers")
   async trainers() {
     const rows = await this.prisma.trainer.findMany({
-      where: { isActive: true },
+      where: { isActive: true, profile: { isActive: true } },
       include: { profile: true },
       orderBy: { createdAt: "asc" },
     });
@@ -243,7 +264,7 @@ export class MemberController {
   @Patch("trainer")
   async chooseTrainer(@CurrentUser() user: AuthUser, @Body() body: TrainerChoiceDto) {
     const trainer = await this.prisma.trainer.findFirst({
-      where: { id: body.trainerId, isActive: true },
+      where: { id: body.trainerId, isActive: true, profile: { isActive: true } },
       include: { profile: true },
     });
     if (!trainer) throw new BadRequestException("Choose an active trainer");
@@ -376,7 +397,7 @@ export class MemberController {
       throw new ForbiddenException("An active membership is required to book a session");
     }
     const trainers = await this.prisma.trainer.findMany({
-      where: { isActive: true },
+      where: { isActive: true, profile: { isActive: true } },
       include: { profile: true },
       orderBy: { createdAt: "asc" },
     });
@@ -450,10 +471,15 @@ export class MemberController {
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
     @UploadedFile() file: Express.Multer.File,
+    @Body() body: ProofDto,
   ) {
     if (!file) throw new BadRequestException("Payment proof is required");
+    const reference = normalizeReference(body.reference);
     const uploaded = await this.storage.uploadProof(file);
-    return this.booking.submitReference(user.id, id, uploaded.path);
+    return this.booking.submitReference(user.id, id, uploaded.path, {
+      reference,
+      proofSha256: proofSha256(file.buffer),
+    });
   }
 
   @Post("appointments/:id/reschedule")

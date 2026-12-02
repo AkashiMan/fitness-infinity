@@ -29,9 +29,13 @@ Deno.serve((request) => {
   let writeChain = Promise.resolve();
   const queued: Uint8Array[] = [];
 
+  let silence: ReturnType<typeof setTimeout> | undefined;
+  let connectTimer: ReturnType<typeof setTimeout> | undefined;
   const closeBoth = () => {
     if (closed) return;
     closed = true;
+    clearTimeout(silence);
+    clearTimeout(connectTimer);
     try {
       database?.close();
     } catch {
@@ -53,24 +57,42 @@ Deno.serve((request) => {
     writeChain = writeChain.then(() => writeAll(connection, bytes)).catch(() => closeBoth());
   };
 
+  const bump = () => {
+    clearTimeout(silence);
+    silence = setTimeout(() => closeBoth(), 45_000);
+  };
+
   socket.onopen = () => {
+    bump();
+    connectTimer = setTimeout(() => closeBoth(), 8_000);
     Deno.connect({ hostname: host, port })
       .then(async (connection) => {
+        clearTimeout(connectTimer);
+        if (closed) {
+          connection.close();
+          return;
+        }
         database = connection;
+        bump();
         for (const bytes of queued.splice(0)) send(bytes);
         const buffer = new Uint8Array(16 * 1024);
         while (!closed) {
           const read = await connection.read(buffer);
           if (read === null) break;
+          bump();
           if (socket.readyState !== WebSocket.OPEN) break;
           socket.send(buffer.slice(0, read));
         }
         closeBoth();
       })
-      .catch(() => closeBoth());
+      .catch(() => {
+        clearTimeout(connectTimer);
+        closeBoth();
+      });
   };
 
   socket.onmessage = (event) => {
+    bump();
     send(new Uint8Array(event.data as ArrayBuffer));
   };
   socket.onerror = () => closeBoth();

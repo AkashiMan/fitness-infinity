@@ -1,9 +1,14 @@
-import { randomUUID } from "crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "crypto";
 import { BadRequestException, Injectable } from "@nestjs/common";
-import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { PrismaService } from "./prisma";
+import { authSecret } from "./auth/tokens";
 
 const SITE_LIMIT = 5 * 1024 * 1024;
 const PROFILE_LIMIT = 5 * 1024 * 1024;
+const CERTIFICATE_LIMIT = 5 * 1024 * 1024;
+const PACKET_HEADROOM = 64 * 1024;
+
+export const PUBLIC_BUCKETS = new Set(["training-payment-qr", "profile-images", "site-images"]);
 
 export function profileImagePath(role: "member" | "trainer", profileId: string, ext: string) {
   return `${role}/${profileId}${ext}`;
@@ -35,25 +40,40 @@ export function sniffImage(buffer: Buffer) {
   return null;
 }
 
+export function fileTicket(bucket: string, path: string, seconds = 60) {
+  const secret = authSecret();
+  if (!secret) throw new BadRequestException("Storage is not connected, so this file cannot be opened.");
+  const exp = Math.floor(Date.now() / 1000) + seconds;
+  const sig = createHmac("sha256", secret).update(`${bucket}\n${path}\n${exp}`).digest("base64url");
+  return `${exp}.${sig}`;
+}
+
+export function fileTicketValid(bucket: string, path: string, ticket: string) {
+  const secret = authSecret();
+  const dot = ticket.indexOf(".");
+  if (!secret || dot <= 0) return false;
+  const exp = ticket.slice(0, dot);
+  const sig = ticket.slice(dot + 1);
+  if (!/^\d+$/.test(exp) || Number(exp) < Math.floor(Date.now() / 1000)) return false;
+  const expected = createHmac("sha256", secret).update(`${bucket}\n${path}\n${exp}`).digest("base64url");
+  const left = Buffer.from(sig);
+  const right = Buffer.from(expected);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function fileUrl(bucket: string, path: string, ticket?: string) {
+  const params = new URLSearchParams({ bucket, path });
+  if (ticket) params.set("ticket", ticket);
+  const relative = `/api/files?${params.toString()}`;
+  const origin = (process.env.PUBLIC_API_ORIGIN || "").replace(/\/$/, "");
+  return origin ? `${origin}${relative}` : relative;
+}
+
 @Injectable()
 export class StorageService {
-  private client: SupabaseClient | null = null;
-  private clientAttempted = false;
+  private packetLimit: number | null = null;
 
-  private getClient() {
-    if (this.clientAttempted) return this.client;
-    this.clientAttempted = true;
-    const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-    const key = process.env.SUPABASE_SECRET_KEY;
-    if (!url || !key) {
-      this.client = null;
-      return null;
-    }
-    this.client = createClient(url, key, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    return this.client;
-  }
+  constructor(private readonly prisma: PrismaService) {}
 
   async uploadQr(file: Express.Multer.File) {
     return this.upload(file, "qr");
@@ -64,43 +84,22 @@ export class StorageService {
   }
 
   private async upload(file: Express.Multer.File, folder: string) {
-    const client = this.getClient();
     const bucket = process.env.QR_BUCKET || "training-payment-qr";
     const path = `${folder}/${Date.now()}-${file.originalname.replace(/\s+/g, "-")}`;
     const label = folder === "proof" ? "payment proof" : "QR image";
-    if (!client) {
-      throw new BadRequestException(`Storage is not connected, so this ${label} cannot be saved. Check the Supabase storage settings and the training-payment-qr bucket.`);
-    }
-    const { error } = await client.storage.from(bucket).upload(path, file.buffer, {
-      contentType: file.mimetype,
-      upsert: true,
-    });
-    if (error) throw new BadRequestException(error.message || `Could not store the ${label}`);
-    const { data } = client.storage.from(bucket).getPublicUrl(path);
-    if (!data.publicUrl) {
-      throw new BadRequestException(`The ${label} was stored but has no public address. Make the training-payment-qr bucket public.`);
-    }
-    return { path, publicUrl: data.publicUrl };
+    await this.saveObject(bucket, path, file.buffer, file.mimetype || "application/octet-stream", label);
+    return { path, publicUrl: fileUrl(bucket, path) };
   }
 
   async deleteAuthUser(id: string) {
-    const client = this.getClient();
-    if (!client) {
-      throw new BadRequestException("Login storage is not connected, so this account cannot be removed.");
-    }
-    const { error } = await client.auth.admin.deleteUser(id);
-    if (!error) return;
-    if (/not found/i.test(error.message || "")) return;
-    throw new BadRequestException(error.message || "Could not remove this login");
+    await this.prisma.loginAccount.deleteMany({ where: { id } });
   }
 
   getPublicUrl(path: string | null) {
     if (!path) return null;
-    if (path.startsWith("http")) return path;
-    const client = this.getClient();
+    if (path.startsWith("http") || path.startsWith("/api/files")) return path;
     const bucket = process.env.QR_BUCKET || "training-payment-qr";
-    if (!client) return null;
-    return client.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+    return fileUrl(bucket, path);
   }
 
   private profileBucket() {
@@ -109,10 +108,8 @@ export class StorageService {
 
   profilePublicUrl(path: string | null) {
     if (!path) return null;
-    if (path.startsWith("http")) return path;
-    const client = this.getClient();
-    if (!client) return null;
-    return client.storage.from(this.profileBucket()).getPublicUrl(path).data.publicUrl;
+    if (path.startsWith("http") || path.startsWith("/api/files")) return path;
+    return fileUrl(this.profileBucket(), path);
   }
 
   async uploadProfileImage(file: Express.Multer.File, role: "member" | "trainer", profileId: string) {
@@ -122,26 +119,16 @@ export class StorageService {
     }
     const sniffed = sniffImage(file.buffer);
     if (!sniffed) throw new BadRequestException("Use a JPEG, PNG, or WebP image.");
-    const client = this.getClient();
-    if (!client) {
-      throw new BadRequestException("Storage is not connected, so this photo cannot be saved. Check the profile-images bucket.");
-    }
     const path = profileImagePath(role, profileId, sniffed.ext);
-    const { error } = await client.storage.from(this.profileBucket()).upload(path, file.buffer, {
-      contentType: sniffed.type,
-      upsert: true,
-    });
-    if (error) throw new BadRequestException(error.message || "Could not store the photo");
+    await this.saveObject(this.profileBucket(), path, file.buffer, sniffed.type, "photo");
     const publicUrl = this.profilePublicUrl(path);
-    if (!publicUrl) throw new BadRequestException("The photo was stored but has no public address. Make the profile-images bucket public.");
+    if (!publicUrl) throw new BadRequestException("The photo was stored but has no public address.");
     return { path, publicUrl };
   }
 
   async removeProfileImage(path: string | null) {
     if (!path || !/^(member|trainer)\/[0-9a-f-]+\.(jpg|png|webp)$/i.test(path)) return;
-    const client = this.getClient();
-    if (!client) return;
-    await client.storage.from(this.profileBucket()).remove([path]);
+    await this.prisma.storedFile.deleteMany({ where: { bucket: this.profileBucket(), path } });
   }
 
   private siteBucket() {
@@ -150,9 +137,8 @@ export class StorageService {
 
   sitePublicUrl(path: string | null) {
     if (!path) return null;
-    const client = this.getClient();
-    if (!client) return null;
-    return client.storage.from(this.siteBucket()).getPublicUrl(path).data.publicUrl;
+    if (path.startsWith("http") || path.startsWith("/api/files")) return path;
+    return fileUrl(this.siteBucket(), path);
   }
 
   async uploadSiteImage(file: Express.Multer.File) {
@@ -162,26 +148,16 @@ export class StorageService {
     }
     const sniffed = sniffImage(file.buffer);
     if (!sniffed) throw new BadRequestException("Use a JPEG, PNG, or WebP image.");
-    const client = this.getClient();
-    if (!client) {
-      throw new BadRequestException("Storage is not connected, so this picture cannot be saved. Check the site-images bucket.");
-    }
     const path = `${randomUUID()}${sniffed.ext}`;
-    const { error } = await client.storage.from(this.siteBucket()).upload(path, file.buffer, {
-      contentType: sniffed.type,
-      upsert: false,
-    });
-    if (error) throw new BadRequestException(error.message || "Could not store the picture");
+    await this.saveObject(this.siteBucket(), path, file.buffer, sniffed.type, "picture");
     const publicUrl = this.sitePublicUrl(path);
-    if (!publicUrl) throw new BadRequestException("The picture was stored but has no public address. Make the site-images bucket public.");
+    if (!publicUrl) throw new BadRequestException("The picture was stored but has no public address.");
     return { path, publicUrl };
   }
 
   async removeSiteImage(path: string | null) {
     if (!path) return;
-    const client = this.getClient();
-    if (!client) return;
-    await client.storage.from(this.siteBucket()).remove([path]);
+    await this.prisma.storedFile.deleteMany({ where: { bucket: this.siteBucket(), path } });
   }
 
   private certificateBucket() {
@@ -190,40 +166,55 @@ export class StorageService {
 
   async uploadCertificate(file: Express.Multer.File) {
     const sniffed = checkedCertificate(file);
-    const client = this.getClient();
-    if (!client) {
-      throw new BadRequestException("Storage is not connected, so this certificate cannot be saved. Check the trainer-certificates bucket.");
-    }
     const path = `${randomUUID()}${sniffed.ext}`;
-    const { error } = await client.storage.from(this.certificateBucket()).upload(path, file.buffer, {
-      contentType: sniffed.type,
-      upsert: false,
-    });
-    if (error) throw new BadRequestException(error.message || "Could not store the certificate");
+    await this.saveObject(this.certificateBucket(), path, file.buffer, sniffed.type, "certificate");
     return { path };
   }
 
   async certificateSignedUrl(path: string) {
-    const client = this.getClient();
-    if (!client) {
-      throw new BadRequestException("Storage is not connected, so this file cannot be opened.");
-    }
-    const { data, error } = await client.storage.from(this.certificateBucket()).createSignedUrl(path, 60);
-    if (error || !data?.signedUrl) {
-      throw new BadRequestException("This file could not be opened. Try again.");
-    }
-    return data.signedUrl;
+    const row = await this.prisma.storedFile.findUnique({
+      where: { bucket_path: { bucket: this.certificateBucket(), path } },
+      select: { id: true },
+    });
+    if (!row) throw new BadRequestException("This file could not be opened. Try again.");
+    const ticket = fileTicket(this.certificateBucket(), path, 60);
+    return fileUrl(this.certificateBucket(), path, ticket);
   }
 
   async removeCertificate(path: string | null) {
     if (!path || !/^[0-9a-f-]{36}\.(jpg|png|webp|pdf)$/i.test(path)) return;
-    const client = this.getClient();
-    if (!client) return;
-    await client.storage.from(this.certificateBucket()).remove([path]);
+    await this.prisma.storedFile.deleteMany({ where: { bucket: this.certificateBucket(), path } });
+  }
+
+  private async saveObject(bucket: string, path: string, bytes: Buffer, contentType: string, label: string) {
+    await this.assertPacketFits(bytes.length, label);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const payload = Uint8Array.from(bytes);
+    await this.prisma.storedFile.upsert({
+      where: { bucket_path: { bucket, path } },
+      create: { bucket, path, contentType, byteLength: bytes.length, sha256, bytes: payload },
+      update: { contentType, byteLength: bytes.length, sha256, bytes: payload },
+    });
+  }
+
+  private async assertPacketFits(byteLength: number, label: string) {
+    const limit = await this.readPacketLimit();
+    if (byteLength + PACKET_HEADROOM >= limit) {
+      throw new BadRequestException(`This ${label} is larger than the database can store.`);
+    }
+  }
+
+  private async readPacketLimit() {
+    if (this.packetLimit) return this.packetLimit;
+    const rows = await this.prisma.$queryRaw<Array<{ packet: bigint | number }>>`SELECT @@max_allowed_packet AS packet`;
+    const value = Number(rows[0]?.packet ?? 0);
+    if (!Number.isFinite(value) || value <= PACKET_HEADROOM) {
+      throw new BadRequestException("This file cannot be saved because the database packet limit could not be read.");
+    }
+    this.packetLimit = value;
+    return value;
   }
 }
-
-const CERTIFICATE_LIMIT = 5 * 1024 * 1024;
 
 export function checkedCertificate(file: Express.Multer.File | undefined) {
   if (!file?.buffer?.length) throw new BadRequestException("Choose a JPG, PNG, WebP, or PDF file.");

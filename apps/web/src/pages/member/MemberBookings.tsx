@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, php, readCache } from "../../lib/api";
+import { ApiError, api, php, readCache } from "../../lib/api";
 import { startsThatFit } from "../../lib/sessionRange";
 import { fmt } from "../../lib/time";
 import { Modal, PageHeader, QrImage, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, useConfirm } from "../../components/ui";
@@ -21,6 +21,7 @@ export function MemberBookings({
 } = {}) {
   const [rows, setRows] = useState<any[]>(() => readCache<any[]>("/member/appointments") ?? []);
   const [files, setFiles] = useState<Record<string, File | null>>({});
+  const [references, setReferences] = useState<Record<string, string>>({});
   const [slots, setSlots] = useState<Record<string, any[]>>({});
   const [moving, setMoving] = useState<string | null>(null);
   const [err, setErr] = useState("");
@@ -118,7 +119,7 @@ export function MemberBookings({
               <div className="muted">{fmt(a.startsAt)} – {fmt(a.endsAt, "h:mm a")}</div>
               <ul className="price-benefits">
                 <li>Goal {a.memberGoal}</li>
-                <li>Payment {a.payment?.status || "none"}</li>
+                {a.payment?.reference ? <li>Reference {a.payment.reference}</li> : null}
                 {a.cancelReason || a.payment?.rejectReason ? <li>Reason: {a.cancelReason || a.payment.rejectReason}</li> : null}
                 {a.payment?.refund ? <li>Owed to you: {php(a.payment.refund.amountPhp)}. Status: {a.payment.refund.status}. {a.payment.refund.reason || ""}</li> : null}
               </ul>
@@ -127,12 +128,17 @@ export function MemberBookings({
                   <QrImage src={a.sessionQrUrl} alt="Trainer payment QR" empty="This trainer has not uploaded a payment QR." />
                   {a.paymentAccountName ? <p>Account name: {a.paymentAccountName}</p> : null}
                   <label className="field">
+                    <span>Transaction reference number</span>
+                    <input value={references[a.id] || ""} onChange={(e) => setReferences({ ...references, [a.id]: e.target.value })} />
+                  </label>
+                  <label className="field">
                     <span>Payment proof</span>
                     <input type="file" accept="image/*" onChange={(e) => setFiles({ ...files, [a.id]: e.target.files?.[0] || null })} />
                   </label>
                   <button className="btn secondary" onClick={() => {
                     const proof = files[a.id];
-                    if (!proof) { setErr("Payment proof is required"); return; }
+                    const reference = (references[a.id] || "").trim();
+                    if (!proof || !reference) { setErr("Payment proof and a transaction reference number are required"); return; }
                     confirmAction({
                       title: "Submit payment",
                       message: "Are you sure you want to submit this payment?",
@@ -142,6 +148,7 @@ export function MemberBookings({
                       run: async () => {
                         try {
                           const body = new FormData();
+                          body.append("reference", reference);
                           body.append("file", proof);
                           await api(`/member/appointments/${a.id}/reference`, { method: "POST", body });
                           setErr("");
@@ -187,6 +194,12 @@ export function MemberBookings({
                             } catch (error) {
                               const message = error instanceof Error ? error.message : "Could not move the session";
                               setErr(message);
+                              if (error instanceof ApiError && error.status === 409) {
+                                const from = new Date();
+                                const to = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+                                const nextSlots = await api<any[]>(`/member/slots?trainerId=${a.trainerId}&from=${from.toISOString()}&to=${to.toISOString()}`).catch(() => []);
+                                setSlots({ ...slots, [a.id]: nextSlots });
+                              }
                               throw new Error(message);
                             }
                           },

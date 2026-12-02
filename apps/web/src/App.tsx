@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom";
-import { awaitingSignupCode, supabase } from "./lib/supabase";
-import { api, ensureSession } from "./lib/api";
+import { ApiError, api } from "./lib/api";
+import { awaitingSignupCode, ensureSession, onSession, signOut } from "./lib/session";
 import { applyColorScheme, clearColorScheme } from "./lib/scheme";
 import { AuthPage } from "./pages/AuthPage";
 import { LandingPage } from "./pages/LandingPage";
@@ -20,6 +20,7 @@ import { AdminSettings } from "./pages/admin/AdminSettings";
 import { AdminAnnouncements } from "./pages/admin/AdminAnnouncements";
 import { AdminWebsite } from "./pages/admin/AdminWebsite";
 import { AdminReports } from "./pages/admin/AdminReports";
+import { AdminRoles } from "./pages/admin/AdminRoles";
 import { AdminCertificates } from "./pages/admin/AdminCertificates";
 import { ProfilePage } from "./pages/ProfilePage";
 import { MemberAttendance } from "./pages/member/MemberAttendance";
@@ -32,6 +33,8 @@ import { TrainerAvailability } from "./pages/trainer/TrainerAvailability";
 import { TrainerAppointments } from "./pages/trainer/TrainerAppointments";
 import { TrainerMemberDetail, TrainerMembers } from "./pages/trainer/TrainerMembers";
 import { TrainerCertificates } from "./pages/trainer/TrainerCertificates";
+import { MessagesPage } from "./pages/MessagesPage";
+import { CheckInPage } from "./pages/CheckInPage";
 import { workspacePath } from "./lib/roles";
 
 export type Me = {
@@ -72,7 +75,7 @@ export default function App() {
       running = (async () => {
         if (awaitingSignupCode()) {
           const pending = await ensureSession();
-          if (pending) await supabase.auth.signOut();
+          if (pending) await signOut();
           setMe(null);
           return;
         }
@@ -83,7 +86,10 @@ export default function App() {
         }
         try {
           setMe(await api<Me>("/me"));
-        } catch {
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 403 && /deactivated/i.test(error.message)) {
+            await signOut();
+          }
           setMe(null);
         }
       })().finally(() => {
@@ -92,10 +98,12 @@ export default function App() {
       return running;
     };
     void boot();
-    const { data: sub } = supabase.auth.onAuthStateChange(() => {
+    const stop = onSession(() => {
       void boot();
     });
-    return () => sub.subscription.unsubscribe();
+    return () => {
+      stop();
+    };
   }, []);
 
   if (me === undefined) {
@@ -121,6 +129,7 @@ export default function App() {
       <Route path="/register" element={me ? <RoleRedirect role={me.role} /> : <AuthPage mode="register" onAuthed={async () => setMe(await api<Me>("/me"))} />} />
       <Route path="/privacy" element={<PrivacyPage me={me} />} />
       <Route path="/terms" element={<TermsPage me={me} />} />
+      <Route path="/check-in" element={<CheckInPage me={me} />} />
 
       <Route element={<Require me={me} role="admin" />}>
         <Route path="/admin" element={<AppShell me={me!} area="admin" onUpdated={setMe} onSignOut={() => { setMe(null); navigate("/"); }} />}>
@@ -135,7 +144,7 @@ export default function App() {
           <Route path="website" element={<AdminWebsite />} />
           <Route path="reports" element={<AdminReports />} />
           <Route path="certificates" element={<AdminCertificates />} />
-          <Route path="roles" element={<Navigate to="/admin/members" replace />} />
+          <Route path="roles" element={me?.role === "super_admin" ? <AdminRoles me={me} /> : <section className="page-shell"><p>Only the super admin can change roles.</p></section>} />
           <Route path="profile" element={<ProfilePage me={me!} onUpdated={setMe} />} />
         </Route>
       </Route>
@@ -149,6 +158,7 @@ export default function App() {
           <Route path="calendar" element={<Navigate to="/member/book" replace />} />
           <Route path="bookings" element={<Navigate to="/member/book?tab=bookings" replace />} />
           <Route path="food" element={<MemberFood />} />
+          <Route path="messages" element={<MessagesPage />} />
           <Route path="profile" element={<ProfilePage me={me!} onUpdated={setMe} />} />
         </Route>
       </Route>
@@ -160,6 +170,7 @@ export default function App() {
           <Route path="appointments" element={<TrainerAppointments />} />
           <Route path="members" element={<TrainerMembers />} />
           <Route path="members/:id" element={<TrainerMemberDetail />} />
+          <Route path="messages" element={<MessagesPage />} />
           <Route path="certificates" element={<TrainerCertificates />} />
           <Route path="profile" element={<ProfilePage me={me!} onUpdated={setMe} />} />
         </Route>

@@ -1,24 +1,18 @@
-import type { Session } from "@supabase/supabase-js";
-import { supabase } from "./supabase";
+import { ensureSession, onSession, readSession, refreshSession, type Session } from "./session";
 
 let current: Session | null = null;
 let booted: Promise<void> | null = null;
 
 function bootSession() {
   if (!booted) {
-    booted = supabase.auth.getSession().then(({ data }) => {
-      current = data.session;
-    });
-    supabase.auth.onAuthStateChange((_event, session) => {
+    booted = ensureSession().then((session) => {
       current = session;
+    });
+    onSession(() => {
+      current = readSession();
     });
   }
   return booted;
-}
-
-export async function ensureSession() {
-  await bootSession();
-  return current;
 }
 
 const CACHE_TTL_MS = 20_000;
@@ -67,8 +61,8 @@ async function authorizedFetch(path: string, init: RequestInit, retry: boolean):
   const apiOrigin = String(import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
   const res = await fetch(`${apiOrigin}/api${path}`, { ...init, headers, cache: "no-store" });
   if (res.status === 401 && !retry) {
-    const { data } = await supabase.auth.getSession();
-    current = data.session;
+    current = await refreshSession();
+    if (!current) return res;
     return authorizedFetch(path, init, true);
   }
   return res;

@@ -97,7 +97,7 @@ export function ProfilePage({ me, onUpdated }: { me: Me; onUpdated: (me: Me) => 
         {me.trainer ? (
           <>
             <label className="field"><span>Specialization</span><input value={specialization} onChange={(e) => setSpecialization(e.target.value)} /></label>
-            <label className="field"><span>Shift end</span><input value={shiftEnd} onChange={(e) => setShiftEnd(e.target.value)} placeholder="16:00" /></label>
+            <label className="field"><span>Booking hours end</span><input value={shiftEnd} onChange={(e) => setShiftEnd(e.target.value)} placeholder="16:00" /></label>
             <label className="field wide"><span>Bio</span><textarea rows={3} value={bio} onChange={(e) => setBio(e.target.value)} /></label>
           </>
         ) : null}

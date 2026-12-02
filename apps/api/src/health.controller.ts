@@ -23,7 +23,7 @@ export class HealthController {
       ? await probeSocket(target.host, target.port)
       : { ok: false, code: "MISSING_URL", syscall: null };
     let query: Probe = { ok: false, code: null, syscall: null };
-    if (socket.ok || bridge) {
+    if (target.url) {
       try {
         await this.prisma.$queryRawUnsafe("SELECT 1");
         query = { ok: true, code: null, syscall: null };
@@ -54,7 +54,7 @@ export class HealthController {
 
 function safeDetail(error: unknown) {
   const message = error instanceof Error ? error.message : "";
-  return message.replace(/postgres(?:ql)?:\/\/\S+/gi, "postgresql://redacted").slice(0, 180);
+  return message.replace(/(?:postgres(?:ql)?|mysql):\/\/\S+/gi, "database://redacted").slice(0, 180);
 }
 
 function probeSocket(host: string, port: number): Promise<Probe> {

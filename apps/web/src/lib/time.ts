@@ -7,6 +7,20 @@ export const fmt = (iso: string | Date, pattern = "MMM d, yyyy h:mm a") =>
 
 export const ymd = (d: Date) => formatInTimeZone(d, TZ, "yyyy-MM-dd");
 
+export function clockLabel(value: string) {
+  const match = /^(\d{1,2}):(\d{2})/.exec(value.trim());
+  if (!match) return value;
+  const hour = Number(match[1]);
+  if (!Number.isInteger(hour) || hour > 23) return value;
+  const suffix = hour >= 12 ? "PM" : "AM";
+  const shown = hour % 12 || 12;
+  return `${shown}:${match[2]} ${suffix}`;
+}
+
+export function clockRange(start: string, end: string) {
+  return `${clockLabel(start)} – ${clockLabel(end)}`;
+}
+
 export function startOfDay(d: Date) {
   const z = toZonedTime(d, TZ);
   z.setHours(0, 0, 0, 0);

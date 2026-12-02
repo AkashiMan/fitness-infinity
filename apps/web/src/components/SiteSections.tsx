@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import type { Me } from "../App";
 import { php } from "../lib/api";
+import { formatDays } from "../lib/days";
 import { workspacePath } from "../lib/roles";
 import { hasContact, type PublicImage, type PublicSite } from "../lib/publicSite";
 
@@ -156,7 +157,7 @@ export function MembershipSection({ site, me, heading = "h2" }: { site: PublicSi
           <article className={`site-plan${index === featured ? " featured" : ""}`} key={plan.name}>
             {index === featured ? <p className="site-plan-badge">Featured</p> : null}
             <h3>{plan.name}</h3>
-            <p className="site-plan-meta">{plan.durationDays} days</p>
+            <p className="site-plan-meta">{formatDays(plan.durationDays)}</p>
             <p className="site-price">{php(plan.pricePhp)}</p>
             {plan.description ? <p>{plan.description}</p> : null}
             {plan.benefits.length ? <ul>{plan.benefits.map((benefit) => <li key={benefit}>{benefit}</li>)}</ul> : null}

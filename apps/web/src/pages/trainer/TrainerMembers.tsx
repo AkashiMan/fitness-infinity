@@ -74,7 +74,12 @@ export function TrainerMemberDetail() {
 
   return (
     <div className="page-shell">
-      <PageHeader kicker="People" title={member?.fullName || "Member"} description="Profile and diet plan are read only." />
+      <PageHeader
+        kicker="People"
+        title={member?.fullName || "Member"}
+        description="Profile and diet plan are read only."
+        actions={id ? <Link className="btn" to={`/trainer/messages?with=${id}`}>Message</Link> : undefined}
+      />
       {err ? <div className="flash">{err}</div> : null}
       {!member && !err ? <SectionCard title="Profile"><SkeletonText lines={5} /></SectionCard> : null}
       {member ? (

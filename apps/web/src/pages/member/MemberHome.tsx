@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { Me } from "../../App";
 import { api, php, readCache } from "../../lib/api";
+import { daysRemaining, formatDays, manilaLongDate } from "../../lib/days";
 import { fmt } from "../../lib/time";
 import { EmptyState, PageHeader, QrImage, SectionCard, SkeletonList, SkeletonStats, StatTile, StatusChip, greeting, useConfirm } from "../../components/ui";
 
@@ -29,9 +30,8 @@ export function MemberHome() {
   const canRequest = eligible && !openRequest;
   const open = bookings.filter((booking) => !["cancelled", "expired", "completed", "no_show"].includes(booking.status));
   const next = [...open].sort((a, b) => +new Date(a.startsAt) - +new Date(b.startsAt))[0];
-  const daysLeft = m?.status === "active" && m.endsAt
-    ? Math.max(0, Math.ceil((new Date(m.endsAt).getTime() - Date.now()) / 86400000))
-    : null;
+  const activePlan = Boolean(m && d?.bookingGate === "active" && m.endsAt);
+  const daysLeft = activePlan ? daysRemaining(new Date(m.endsAt)) : null;
   const today = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 
   return (
@@ -40,7 +40,11 @@ export function MemberHome() {
       {err ? <div className="flash">{err}</div> : null}
       {!d ? <SkeletonStats count={2} /> : (
       <div className="stat-grid">
-        <StatTile label="Walk-in fee" value={d ? php(d.sessionFeePhp) : "—"} />
+        {activePlan ? (
+          <StatTile label="Days remaining" value={formatDays(daysLeft || 0)} hint={`Active until ${manilaLongDate(new Date(m.endsAt))}`} />
+        ) : (
+          <StatTile label="Walk-in fee" value={d ? php(d.sessionFeePhp) : "—"} />
+        )}
         <StatTile label="Membership" value={d ? (m ? m.status : "None") : "—"} hint={m ? m.plan.name : "Buy a package for admin review"} to="/member/packages" />
       </div>
       )}
@@ -92,7 +96,7 @@ export function MemberHome() {
                   <strong>{m.plan.name}</strong>
                   <StatusChip status={m.status} />
                 </div>
-                <div className="muted">{fmt(m.startsAt, "MMM d")} – {fmt(m.endsAt, "MMM d, yyyy")}{daysLeft != null ? ` · ${daysLeft} days remaining` : ""}</div>
+                <div className="muted">{fmt(m.startsAt, "MMM d")} – {fmt(m.endsAt, "MMM d, yyyy")}{daysLeft != null ? ` · ${formatDays(daysLeft)} remaining` : ""}</div>
               </div>
             </div>
           ) : (
@@ -130,6 +134,8 @@ export function MemberHome() {
                     <StatusChip status={request.status} />
                   </div>
                   <p className="muted">Why: {request.reason}</p>
+                  {request.membership?.reference ? <p className="muted">Payment reference {request.membership.reference}</p> : null}
+                  {request.duplicateReference || request.duplicateProof ? <div className="flash">Duplicate</div> : null}
                   {request.status === "denied" && request.denyNote ? <p className="muted">Admin note: {request.denyNote}</p> : null}
                   {request.status === "approved" ? <p className="muted">The gym will send the refund to the account you provided.</p> : null}
                 </div>
