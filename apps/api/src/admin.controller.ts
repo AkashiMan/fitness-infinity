@@ -25,6 +25,7 @@ import { PrismaService } from "./prisma";
 import { RoleChangeService } from "./roles/role-change.service";
 import { StorageService } from "./storage";
 import { clearSiteCache } from "./site.controller";
+import { duplicateMarks } from "./payments/proof";
 
 class PlanDto {
   @IsString() name!: string;
@@ -49,6 +50,10 @@ class SettingsDto {
 
 class PasswordBody {
   @IsString() @MinLength(1) password!: string;
+}
+
+class ActiveDto {
+  @IsBoolean() active!: boolean;
 }
 
 class RejectDto {
@@ -166,6 +171,52 @@ export class AdminController {
         },
       },
     });
+  }
+
+  @Patch("members/:id/active")
+  async setActive(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: ActiveDto) {
+    if (user.id === id) throw new BadRequestException("You cannot change your own account.");
+    const profile = await this.prisma.profile.findUnique({
+      where: { id },
+      include: { trainer: { select: { id: true } } },
+    });
+    if (!profile) throw new NotFoundException("That account was not found");
+    if (profile.role === "super_admin") throw new BadRequestException("A super admin account cannot be deactivated.");
+    if (body.active === profile.isActive) return { ok: true, isActive: profile.isActive };
+    if (!body.active && profile.trainer) {
+      const upcoming = await this.prisma.appointment.findMany({
+        where: {
+          trainerId: profile.trainer.id,
+          startsAt: { gte: new Date() },
+          status: { in: ["awaiting_payment", "verifying", "paid", "approved", "completed", "no_show"] },
+        },
+        orderBy: { startsAt: "asc" },
+        select: { startsAt: true, member: { select: { fullName: true } } },
+      });
+      if (upcoming.length) {
+        const appointments = upcoming.map((row) => ({
+          memberName: row.member.fullName?.trim() || "Member",
+          startsAt: row.startsAt.toISOString(),
+        }));
+        const listed = appointments.map((row) => `${row.memberName} ${row.startsAt}`).join(", ");
+        throw new BadRequestException({
+          message: `This trainer has upcoming sessions: ${listed}.`,
+          appointments,
+        });
+      }
+    }
+    await this.prisma.$transaction([
+      this.prisma.profile.update({ where: { id }, data: { isActive: body.active } }),
+      this.prisma.userStatusChange.create({
+        data: {
+          userId: id,
+          oldActive: profile.isActive,
+          newActive: body.active,
+          changedById: user.id,
+        },
+      }),
+    ]);
+    return { ok: true, isActive: body.active };
   }
 
   @Delete("members/:id")
@@ -299,10 +350,15 @@ export class AdminController {
       include: { plan: true, member: true, refund: true },
       orderBy: { createdAt: "desc" },
     });
-    return rows.map((row) => ({
+    return Promise.all(rows.map(async (row) => ({
       ...row,
       proofUrl: this.storage.getPublicUrl(row.proofStoragePath),
-    }));
+      ...(await duplicateMarks(this.prisma, {
+        reference: row.reference,
+        proofSha256: row.proofSha256,
+        membershipId: row.id,
+      })),
+    })));
   }
 
   @Post("memberships/:id/verify")
@@ -365,8 +421,8 @@ export class AdminController {
   }
 
   @Get("payments")
-  payments(@Query("status") status?: string) {
-    return this.prisma.payment.findMany({
+  async payments(@Query("status") status?: string) {
+    const rows = await this.prisma.payment.findMany({
       where: status ? { status: status as never } : undefined,
       include: {
         member: true,
@@ -375,6 +431,14 @@ export class AdminController {
       },
       orderBy: { createdAt: "desc" },
     });
+    return Promise.all(rows.map(async (row) => ({
+      ...row,
+      ...(await duplicateMarks(this.prisma, {
+        reference: row.reference,
+        proofSha256: row.proofSha256,
+        paymentId: row.id,
+      })),
+    })));
   }
 
   @Post("payments/:id/verify")

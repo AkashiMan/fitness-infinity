@@ -1,9 +1,11 @@
 import { BadRequestException, Body, Controller, Get, Patch, Post, UnauthorizedException, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
-import { IsBoolean, IsIn, IsOptional, IsString, Matches, MinLength } from "class-validator";
+import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, Matches, MinLength } from "class-validator";
 import { memoryStorage } from "multer";
 import { createClient } from "@supabase/supabase-js";
+import { confirmPassword } from "./auth/confirm-password";
 import { CurrentUser, Roles } from "./auth/auth.decorators";
+import { createAdminClient } from "./supabase-admin";
 import { AuthUser } from "./auth/auth.types";
 import { PrismaService } from "./prisma";
 import { StorageService } from "./storage";
@@ -20,6 +22,11 @@ class ProfileDto {
   @IsOptional() @Matches(/^\d{2}:\d{2}$/) shiftEnd?: string;
   @IsOptional() @IsString() bio?: string;
   @IsOptional() @IsBoolean() darkMode?: boolean;
+}
+
+class EmailDto {
+  @IsEmail() email!: string;
+  @IsString() currentPassword!: string;
 }
 
 class PasswordDto {
@@ -126,5 +133,15 @@ export class MeController {
     const { error } = await client.auth.updateUser({ password: body.newPassword });
     if (error) throw new UnauthorizedException(error.message);
     return { ok: true };
+  }
+
+  @Patch("me/email")
+  async changeEmail(@CurrentUser() user: AuthUser, @Body() body: EmailDto) {
+    await confirmPassword(user.email, body.currentPassword);
+    const email = body.email.trim().toLowerCase();
+    const admin = createAdminClient();
+    const { error } = await admin.auth.admin.updateUserById(user.id, { email });
+    if (error) throw new BadRequestException(error.message);
+    return { ok: true, message: "The new email must be confirmed." };
   }
 }

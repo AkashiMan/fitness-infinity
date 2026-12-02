@@ -57,6 +57,7 @@ type PublicSite = {
     facebookUrl: string | null;
     instagramUrl: string | null;
     mapUrl: string | null;
+    gymName: string | null;
   };
   images: PublicImage[];
   plans: { name: string; description: string; benefits: string[]; durationDays: number; pricePhp: number }[];
@@ -130,8 +131,15 @@ class SiteTextDto {
   @IsOptional() @ValidateIf((_, value) => filled(value)) @IsString() @MaxLength(80) paymentAccountName?: string;
 }
 
+class GymInfoDto {
+  @IsOptional() @IsString() @MaxLength(80) gymName?: string;
+  @IsOptional() @IsString() @MaxLength(300) address?: string;
+  @IsOptional() @IsString() phone?: string;
+  @IsOptional() @IsString() email?: string;
+}
+
 class SiteImageDto {
-  @IsIn(["hero", "gallery", "login"]) kind!: SiteImageKind;
+  @IsIn(["hero", "gallery", "login", "logo"]) kind!: SiteImageKind;
   @IsString() @MinLength(1) @MaxLength(180) altText!: string;
   @IsOptional() @IsString() @MaxLength(300) caption?: string;
 }
@@ -181,7 +189,7 @@ export class PublicSiteController {
         select: { name: true, description: true, benefits: true, durationDays: true, pricePhp: true },
       }),
       this.prisma.trainer.findMany({
-        where: { isActive: true, showOnWebsite: true },
+        where: { isActive: true, showOnWebsite: true, profile: { isActive: true } },
         orderBy: { createdAt: "asc" },
         select: {
           specialization: true,
@@ -208,6 +216,7 @@ export class PublicSiteController {
         facebookUrl: settings?.facebookUrl ?? null,
         instagramUrl: settings?.instagramUrl ?? null,
         mapUrl: settings?.mapUrl ?? null,
+        gymName: settings?.gymName ?? null,
       },
       images: images.flatMap((image) => {
         const url = this.storage.sitePublicUrl(image.storagePath);
@@ -289,6 +298,31 @@ export class AdminSiteController {
         data: { paymentAccountName: plain(body.paymentAccountName, 80) },
       }),
     ]);
+    clearSiteCache();
+    return settings;
+  }
+
+  @Patch("gym")
+  async gym(@Body() body: GymInfoDto) {
+    const phone = plain(body.phone, 20);
+    if (phone && !/^\+?[0-9][0-9().\-\s]{6,18}$/.test(phone)) {
+      throw new BadRequestException("Enter a valid phone number.");
+    }
+    const email = plain(body.email, 200)?.toLowerCase() ?? null;
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new BadRequestException("Enter a valid email.");
+    }
+    const data = {
+      gymName: plain(body.gymName, 80),
+      address: plain(body.address, 300),
+      phone,
+      email,
+    };
+    const settings = await this.prisma.siteSettings.upsert({
+      where: { id: "default" },
+      create: { id: "default", ...data },
+      update: data,
+    });
     clearSiteCache();
     return settings;
   }

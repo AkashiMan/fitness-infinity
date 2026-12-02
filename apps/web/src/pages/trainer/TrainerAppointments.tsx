@@ -111,6 +111,8 @@ export function TrainerAppointments() {
             <p>{selected.purpose}</p>
             <p className="muted">Goal {selected.memberGoal}</p>
             <p className="muted">Payment {selected.payment?.status || "none"} · {php(selected.payment?.amountPhp || 0)}</p>
+            {selected.payment?.reference ? <p className="muted">Reference {selected.payment.reference}</p> : null}
+            {selected.duplicateReference || selected.duplicateProof ? <div className="flash">Duplicate</div> : null}
             {selected.proofUrl ? <img className="review-proof" src={selected.proofUrl} alt="Payment proof" /> : null}
             {selected.status === "awaiting_payment" ? <p>No payment proof yet. You can accept or reject this session after the member sends proof.</p> : null}
             {selected.status === "verifying" ? (

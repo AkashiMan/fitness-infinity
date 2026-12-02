@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import { awaitingSignupCode, supabase } from "./lib/supabase";
-import { api, ensureSession } from "./lib/api";
+import { ApiError, api, ensureSession } from "./lib/api";
 import { applyColorScheme, clearColorScheme } from "./lib/scheme";
 import { AuthPage } from "./pages/AuthPage";
 import { LandingPage } from "./pages/LandingPage";
@@ -20,6 +20,7 @@ import { AdminSettings } from "./pages/admin/AdminSettings";
 import { AdminAnnouncements } from "./pages/admin/AdminAnnouncements";
 import { AdminWebsite } from "./pages/admin/AdminWebsite";
 import { AdminReports } from "./pages/admin/AdminReports";
+import { AdminRoles } from "./pages/admin/AdminRoles";
 import { AdminCertificates } from "./pages/admin/AdminCertificates";
 import { ProfilePage } from "./pages/ProfilePage";
 import { MemberAttendance } from "./pages/member/MemberAttendance";
@@ -83,7 +84,10 @@ export default function App() {
         }
         try {
           setMe(await api<Me>("/me"));
-        } catch {
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 403 && /deactivated/i.test(error.message)) {
+            await supabase.auth.signOut();
+          }
           setMe(null);
         }
       })().finally(() => {
@@ -135,7 +139,7 @@ export default function App() {
           <Route path="website" element={<AdminWebsite />} />
           <Route path="reports" element={<AdminReports />} />
           <Route path="certificates" element={<AdminCertificates />} />
-          <Route path="roles" element={<Navigate to="/admin/members" replace />} />
+          <Route path="roles" element={me?.role === "super_admin" ? <AdminRoles me={me} /> : <section className="page-shell"><p>Only the super admin can change roles.</p></section>} />
           <Route path="profile" element={<ProfilePage me={me!} onUpdated={setMe} />} />
         </Route>
       </Route>

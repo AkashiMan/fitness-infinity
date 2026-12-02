@@ -26,6 +26,7 @@ type Person = {
   address?: string | null;
   goal?: string | null;
   role: string;
+  isActive?: boolean;
   createdAt?: string;
   chosenTrainer?: { profile?: { fullName?: string | null } } | null;
   appointments?: { id: string; startsAt: string; status: string; trainer?: { profile?: { fullName?: string | null } } }[];
@@ -78,6 +79,7 @@ export function AdminMembers() {
   const [goal, setGoal] = useState("");
   const [role, setRole] = useState("");
   const [membership, setMembership] = useState("");
+  const [account, setAccount] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const confirmAction = useConfirm();
 
@@ -109,6 +111,8 @@ export function AdminMembers() {
     if (role && row.role !== role) return false;
     if (membership === "none") return !packageName(row);
     if (membership && packageName(row) !== membership) return false;
+    if (account === "inactive" && row.isActive !== false) return false;
+    if (account === "active" && row.isActive === false) return false;
     return true;
   });
 
@@ -145,6 +149,14 @@ export function AdminMembers() {
                 <select value={role} onChange={(e) => setRole(e.target.value)}>
                   <option value="">All</option>
                   {ROLES.map((item) => <option key={item} value={item}>{roleName(item)}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span>Account</span>
+                <select value={account} onChange={(e) => setAccount(e.target.value)}>
+                  <option value="">All</option>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
                 </select>
               </label>
               <label className="field">
@@ -189,6 +201,7 @@ export function AdminMembers() {
                       >
                         <td>
                           <button className="row-link" type="button" onClick={() => setSelectedId(r.id)}>{displayName(r)}</button>
+                          {r.isActive === false ? <StatusChip status="Inactive" /> : null}
                           {pending ? <div className="note">{pending} certificate{pending === 1 ? "" : "s"} to review</div> : null}
                         </td>
                         <td>{r.email}</td>

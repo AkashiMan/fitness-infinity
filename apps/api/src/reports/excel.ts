@@ -1,6 +1,7 @@
 import { Workbook, type Worksheet } from "exceljs";
 import { manilaExcelDate, manilaStamp } from "./range";
 import { ReportData, roundMoney, safeText, statusWords } from "./format";
+import type { MemberExport } from "./exports.format";
 
 const PESO = '"₱"#,##0.00';
 const WHEN = "yyyy-mm-dd hh:mm";
@@ -256,6 +257,23 @@ export async function attendanceWorkbook(input: {
   totalLabel(sheet, total, 3);
   addCount(sheet, total, 4, input.rows.length);
   sheet.getCell(total, 4).font = { bold: true };
+  paintHeader(sheet);
+  fitColumns(sheet);
+  const buffer = await workbook.xlsx.writeBuffer();
+  return Buffer.from(buffer);
+}
+
+export async function membersWorkbook(rows: MemberExport[]) {
+  const workbook = new Workbook();
+  const sheet = workbook.addWorksheet("Members");
+  sheet.addRow(["Registration Date", "Full Name", "Email", "Membership Plan"]);
+  rows.forEach((row, index) => {
+    const line = index + 2;
+    addWhen(sheet, line, 1, row.registeredAt);
+    sheet.getCell(line, 2).value = text(row.name);
+    sheet.getCell(line, 3).value = text(row.email);
+    sheet.getCell(line, 4).value = text(row.plan);
+  });
   paintHeader(sheet);
   fitColumns(sheet);
   const buffer = await workbook.xlsx.writeBuffer();

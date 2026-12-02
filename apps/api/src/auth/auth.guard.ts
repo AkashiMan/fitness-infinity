@@ -2,11 +2,12 @@ import { createHash } from "crypto";
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import { Role } from "@prisma/client";
+import { Prisma, Role } from "@prisma/client";
 import { createClient } from "@supabase/supabase-js";
 import { PrismaService } from "../prisma";
 
@@ -71,9 +72,14 @@ export class AuthGuard implements CanActivate {
 
     const cached = readVerified(token);
     if (cached) {
+      const live = await this.prisma.profile.findUnique({
+        where: { id: cached.id },
+        select: { isActive: true, email: true },
+      });
+      if (live?.isActive === false) throw new ForbiddenException("Your account is deactivated. Contact the gym.");
       req.user = {
         id: cached.id,
-        email: cached.email,
+        email: live?.email || cached.email,
         role: cached.role,
         fullName: cached.fullName,
       };
@@ -90,25 +96,28 @@ export class AuthGuard implements CanActivate {
 
     const userId = data.user.id;
     const email = (data.user.email || `${userId}@unknown.local`).toLowerCase();
-    const profile = await this.prisma.profile.findUnique({
+    let profile = await this.prisma.profile.findUnique({
       where: { id: userId },
     });
     if (!profile) {
-      const created = await this.prisma.profile.create({
-        data: {
-          id: userId,
-          email,
-          role: "member",
-        },
-      });
-      req.user = {
-        id: created.id,
-        email: created.email,
-        role: created.role,
-        fullName: created.fullName,
-      };
-      remember(token, req.user);
-      return true;
+      try {
+        profile = await this.prisma.profile.create({
+          data: {
+            id: userId,
+            email,
+            role: "member",
+          },
+        });
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
+        profile = await this.prisma.profile.findUnique({ where: { id: userId } });
+        if (!profile) throw error;
+      }
+    }
+    if (profile.isActive === false) throw new ForbiddenException("Your account is deactivated. Contact the gym.");
+    if (profile.email.toLowerCase() !== email) {
+      await this.prisma.profile.update({ where: { id: profile.id }, data: { email } });
+      profile.email = email;
     }
     req.user = {
       id: profile.id,

@@ -12,10 +12,11 @@ export type PublicSettings = {
   facebookUrl: string | null;
   instagramUrl: string | null;
   mapUrl: string | null;
+  gymName: string | null;
 };
 
 export type PublicImage = {
-  kind: "hero" | "gallery" | "login";
+  kind: "hero" | "gallery" | "login" | "logo";
   url: string;
   altText: string;
   caption: string | null;
@@ -66,6 +67,7 @@ export const blankSite: PublicSite = {
     facebookUrl: null,
     instagramUrl: null,
     mapUrl: null,
+    gymName: null,
   },
   images: [],
   plans: [],

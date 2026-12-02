@@ -4,6 +4,7 @@ import { supabase } from "../lib/supabase";
 import { api, prefetch } from "../lib/api";
 import { applyColorScheme } from "../lib/scheme";
 import { Me } from "../App";
+import { usePublicSite } from "../lib/publicSite";
 import { AnnouncementBell } from "./AnnouncementBell";
 import { MenuToggleIcon, useConfirm } from "./ui";
 
@@ -98,6 +99,9 @@ export function AppShell({
   onSignOut: () => void;
 }) {
   const confirmAction = useConfirm();
+  const publicSite = usePublicSite();
+  const gymName = publicSite.site?.settings.gymName || "Fitness Infinity";
+  const logo = publicSite.site?.images.find((image) => image.kind === "logo");
   const location = useLocation();
   const menuButton = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -184,7 +188,7 @@ export function AppShell({
       {open ? <button className="backdrop" type="button" aria-label="Close menu" onClick={() => setOpen(false)} /> : null}
       <aside ref={drawerRef} id="app-drawer" className={`sidebar ${open ? "open" : ""}`} tabIndex={-1} aria-label="Menu">
         <div className="brand">
-          <div className="avatar" aria-hidden="true">{me.avatarUrl ? <img src={me.avatarUrl} alt="" /> : initials}</div>
+          {logo ? <img className="avatar" src={logo.url} alt="" /> : <div className="avatar" aria-hidden="true">{me.avatarUrl ? <img src={me.avatarUrl} alt="" /> : initials}</div>}
           <div>
             <strong>{me.fullName || me.email}</strong>
             <div className="muted">{me.role === "super_admin" ? roleLabel.super_admin : roleLabel[area]}</div>
@@ -211,7 +215,7 @@ export function AppShell({
         ))}
         <div className="sidebar-foot">
           <div className="status-chip">All systems operational</div>
-          <div className="wordmark"><DumbbellIcon /> Fitness Infinity</div>
+          <div className="wordmark">{logo ? <img src={logo.url} alt="" width={22} height={22} /> : <DumbbellIcon />} {gymName}</div>
           <button
             type="button"
             className="scheme-switch"

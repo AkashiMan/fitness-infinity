@@ -13,6 +13,7 @@ enum SiteImageKind {
   hero
   gallery
   login
+  logo
 }
 
 enum Role {
@@ -113,6 +114,7 @@ model Profile {
   avatarPath String? @map("avatar_path")
   goal      String   @default("Maintenance")
   darkMode  Boolean  @default(false) @map("dark_mode")
+  isActive  Boolean  @default(true) @map("is_active")
   chosenTrainerId String? @map("chosen_trainer_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -136,6 +138,8 @@ model Profile {
   attendances          Attendance[] @relation("AttendanceMember")
   attendancesScanned   Attendance[] @relation("AttendanceScanner")
   attendanceDeletions  AttendanceDeletion[]
+  statusChanges        UserStatusChange[] @relation("StatusChangeSubject")
+  statusChangesMade    UserStatusChange[] @relation("StatusChangeActor")
 
   @@map("profiles")
 }
@@ -191,6 +195,7 @@ model Membership {
   status           MembershipStatus @default(active)
   reference        String?
   proofStoragePath String?          @map("proof_storage_path")
+  proofSha256      String?          @map("proof_sha256")
   rejectReason     String?          @map("reject_reason")
   reviewedAt       DateTime?        @map("reviewed_at")
   reviewedById     String?          @map("reviewed_by_id") @db.Uuid
@@ -363,6 +368,7 @@ model Payment {
   status            PaymentStatus
   reference         String?
   proofStoragePath  String?       @map("proof_storage_path")
+  proofSha256       String?       @map("proof_sha256")
   verifiedAt   DateTime?     @map("verified_at")
   verifiedById String?       @map("verified_by_id") @db.Uuid
   rejectedAt   DateTime?     @map("rejected_at")
@@ -487,9 +493,24 @@ model SiteSettings {
   facebookUrl   String?  @map("facebook_url")
   instagramUrl  String?  @map("instagram_url")
   mapUrl        String?  @map("map_url")
+  gymName       String?  @map("gym_name")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
   @@map("site_settings")
+}
+
+model UserStatusChange {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  user        Profile  @relation("StatusChangeSubject", fields: [userId], references: [id], onDelete: Cascade)
+  oldActive   Boolean  @map("old_active")
+  newActive   Boolean  @map("new_active")
+  changedById String?  @map("changed_by_id") @db.Uuid
+  changedBy   Profile? @relation("StatusChangeActor", fields: [changedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("user_status_changes")
 }
 
 model RoleChange {

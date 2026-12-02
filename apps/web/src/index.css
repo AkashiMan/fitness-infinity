@@ -406,6 +406,11 @@ input::placeholder, textarea::placeholder { color: var(--color-caption); }
   font-weight: 800;
   letter-spacing: -0.02em;
 }
+.month-nav { flex-wrap: wrap; }
+.section-head:has(.month-nav) { flex-wrap: wrap; }
+@media (max-width: 1023px) {
+  .month-nav .btn { min-height: 44px; }
+}
 .section-link { font-size: 12px; font-weight: 700; color: var(--color-text); }
 
 .action-tile {

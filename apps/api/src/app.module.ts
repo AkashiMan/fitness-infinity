@@ -18,7 +18,9 @@ import { AdminSiteController, PublicSiteController } from "./site.controller";
 import { AdminAttendanceController, MemberAttendanceController } from "./attendance/attendance.controller";
 import { AttendanceService } from "./attendance/attendance.service";
 import { ReportsController } from "./reports/reports.controller";
+import { ExportsController } from "./reports/exports.controller";
 import { ReportsService } from "./reports/reports.service";
+import { ExportsService } from "./reports/exports.service";
 import { RoleChangeService } from "./roles/role-change.service";
 import { CronService } from "./cron.service";
 import { HealthController } from "./health.controller";
@@ -35,6 +37,7 @@ import { MayaService } from "./maya/maya.service";
     RegisterController,
     AdminController,
     ReportsController,
+    ExportsController,
     MemberAttendanceController,
     AdminAttendanceController,
     AdminCertificateController,
@@ -54,6 +57,7 @@ import { MayaService } from "./maya/maya.service";
     CronService,
     RoleChangeService,
     ReportsService,
+    ExportsService,
     AttendanceService,
     CertificateService,
     { provide: APP_GUARD, useClass: AuthGuard },

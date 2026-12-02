@@ -13,8 +13,10 @@ export function SiteChrome({
   settings?: PublicSettings | null;
   children: ReactNode;
 }) {
-  const fetched = usePublicSite(settings === undefined);
+  const fetched = usePublicSite(true);
   const contact = settings === undefined ? fetched.site?.settings : settings;
+  const logo = (settings === undefined ? fetched.site?.images : fetched.site?.images)?.find((image) => image.kind === "logo");
+  const gymName = contact?.gymName || "Fitness Infinity";
   const [open, setOpen] = useState(false);
   const year = new Date().getFullYear();
 
@@ -41,7 +43,7 @@ export function SiteChrome({
     <div className="site">
       <a className="skip-link" href="#content">Skip to content</a>
       <header className="site-nav">
-        <NavLink className="site-brand" to="/" end onClick={() => setOpen(false)}>Fitness Infinity</NavLink>
+        <NavLink className="site-brand" to="/" end onClick={() => setOpen(false)}>{logo ? <img src={logo.url} alt="" width={28} height={28} /> : null}{gymName}</NavLink>
         <div className="site-nav-row">
           <nav className="site-links" aria-label="Website">
             {siteNav.map((link) => (
@@ -88,7 +90,7 @@ export function SiteChrome({
       <footer className="site-footer">
         <div className="site-footer-grid">
           <div>
-            <strong>Fitness Infinity</strong>
+            <strong>{gymName}</strong>
             <p className="site-footer-blurb">A gym for memberships, training sessions, and everyday workouts.</p>
           </div>
           <nav aria-label="Quick links">
@@ -109,7 +111,7 @@ export function SiteChrome({
           </div>
         </div>
         <div className="site-footer-base">
-          <span>© {year} Fitness Infinity</span>
+          <span>© {year} {gymName}</span>
           <nav aria-label="Legal">
             <NavLink to="/privacy">Privacy</NavLink>
             <NavLink to="/terms">Terms</NavLink>

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import jsQR from "jsqr";
 import type { Me } from "../../App";
-import { ApiError, api, download } from "../../lib/api";
+import { ApiError, api } from "../../lib/api";
 import { fmt } from "../../lib/time";
 import { EmptyState, Modal, PageHeader, SectionCard, StatusChip, useConfirm, useToast } from "../../components/ui";
 
@@ -480,8 +480,6 @@ function Records({
       <div className="row no-print">
         <button className="btn secondary" type="button" onClick={() => window.print()}>Print</button>
         <button className="btn secondary" type="button" onClick={copyRows}>Copy</button>
-        <button className="btn secondary" type="button" onClick={() => download(`/admin/attendance/export?${key}&format=xlsx`).then((count) => notify(`Downloaded ${count || rows.length} rows.`)).catch((error) => notify(error instanceof Error ? error.message : "The file could not be downloaded.", "error"))}>Download Excel (.xlsx)</button>
-        <button className="btn secondary" type="button" onClick={() => download(`/admin/attendance/export?${key}&format=csv`).then((count) => notify(`Downloaded ${count || rows.length} rows.`)).catch((error) => notify(error instanceof Error ? error.message : "The file could not be downloaded.", "error"))}>Download CSV</button>
       </div>
       {err ? <div className="flash no-print">{err}</div> : null}
       <div className="no-print">
@@ -526,7 +524,7 @@ function Records({
             </table>
           </div>
         )}
-        <p className="note">{total} check-in{total === 1 ? "" : "s"}{total > rows.length ? `. Showing ${rows.length}. Download Excel for the full list.` : "."}</p>
+        <p className="note">{total} check-in{total === 1 ? "" : "s"}{total > rows.length ? `. Showing ${rows.length}.` : "."}</p>
       </SectionCard>
       </div>
       <section className="print-sheet">
